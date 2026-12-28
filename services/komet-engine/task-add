@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""task-add "<when>" "<what>": the agent's way to ask KOMET for a task at a later time or at regular times.
+
+This program makes nothing and runs nothing. The hub (komet-core, komet/hub/tasks.py) reads the agent's steps, sees
+this command and the line printed here once it has run, and decides there whether a task is made, for which account,
+and where it would run. The printed line must say what the hub read from the command, or nothing is made. A task made
+this way is switched off until the person turns it on.
+
+`<when>` is checked here with the hub's own reader (when.py, the same file), so that a phrase the hub would not read
+is refused at once, with the forms that are read.
+"""
+import sys
+from datetime import datetime
+
+sys.path.insert(0, "/opt/komet")
+import when  # noqa: E402  (the hub's komet/hub/when.py, copied into this image)
+
+LIMIT = 2000
+USAGE = 'usage: task-add "<when>" "<what KOMET is to be told then>"\n<when> is one of: ' + when.FORMS
+words = sys.argv[1:]
+if len(words) != 2 or words[0] in ("-h", "--help"):
+    print(USAGE)
+    sys.exit(2)
+phrase = " ".join(words[0].split())
+what = " ".join("".join(ch if ch >= " " else " " for ch in words[1]).split())
+if "|" in phrase:
+    print("Not understood. " + USAGE)
+    sys.exit(2)
+try:
+    when.read(phrase, datetime(2000, 1, 1, 12, 0))  # only the phrase's form is judged here; the hub reads it in the person's own time
+except when.WhenRefused as exc:
+    print(f"Not understood: {exc} Nothing was passed on.")
+    sys.exit(2)
+if not what or len(what) > LIMIT:
+    print(f"Say what KOMET is to be told, in 1 to {LIMIT} characters. Nothing was passed on.")
+    sys.exit(2)
+print(f"Passed to KOMET's tasks: {phrase} | {what}")

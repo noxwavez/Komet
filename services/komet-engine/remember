@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""remember "<one short sentence>": the agent's way to ask KOMET to keep a note for later conversations.
+
+This program stores nothing. The hub (komet-core, komet/hub/memory.py) reads the agent's steps, sees this
+command and the line printed here once it has run, and decides there whether the note is kept and for which
+account. The printed sentence must be the one the hub read from the command, or nothing is kept.
+"""
+import sys
+
+LIMIT = 300
+text = " ".join(" ".join(sys.argv[1:]).split())
+if not text or text in ("-h", "--help"):
+    print('usage: remember "one short sentence about the person, for later conversations"')
+    sys.exit(2)
+if len(text) > LIMIT:
+    print(f"Too long: one short sentence, {LIMIT} characters at most. Nothing was passed on.")
+    sys.exit(2)
+print("Passed to KOMET's memory: " + text)

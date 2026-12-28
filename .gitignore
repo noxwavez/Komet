@@ -1,0 +1,15 @@
+.env
+*.env.local
+data/
+compose/.env
+compose/generated/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+TestResults/
+*.log
+komet.env
+compose/.upgrade-*

@@ -1,0 +1,15 @@
+# Remote access: the owner reaches KOMET's page from his other devices over his own Tailscale network. Off unless
+# this file is named: scripts/hub/komet-hub.sh remote on (remembered), remote off takes it away again.
+#
+# It opens no address but this computer's own. komet-core gets a second listener, the remote door
+# (services/komet-core/komet/hub/door.py), and this file publishes it to 127.0.0.1 only, as the page itself is.
+# Tailscale's program on this computer is what the owner's devices talk to (https, with a certificate for this
+# computer's Tailscale name); it hands their requests to this port. Nothing listens on the home network, no
+# firewall rule changes, and the agent engine stays unpublished. The address is this computer's Tailscale name,
+# read from Tailscale by the script and never typed; komet-core answers to that name alone at this door.
+services:
+  komet-core:
+    environment:
+      KOMET_HUB_REMOTE_ORIGIN: ${KOMET_HUB_REMOTE_ORIGIN:?}
+    ports:
+      - "127.0.0.1:${KOMET_HUB_REMOTE_PORT:-3091}:3091"

@@ -1,0 +1,5 @@
+# Test/lint tools only (CI and local). Runtime pins live in each service's requirements.txt and versions.lock.
+pytest==9.2.0
+anyio==4.16.0
+respx==0.23.1
+ruff==0.17.5

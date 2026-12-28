@@ -1,0 +1,43 @@
+# Gives the agent engine a way out to the internet (package installs, reading public pages). Off unless this file
+# is named: scripts/hub/komet-hub.sh internet on (remembered), or up --internet (this start only).
+#
+# The engine still has no route out of its own. It is put on one more closed network with komet-egress, a small
+# proxy (services/komet-egress/proxy.py) that alone has a route out and lets a request through only to a public
+# address on port 80 or 443: not to this computer, not to the home network, not to another container. The engine
+# is told the proxy's address, which pip, curl, git and Python's own clients use by themselves. Nothing is
+# published by this file; it adds no way in.
+services:
+  komet-engine:
+    environment:
+      HTTP_PROXY: http://komet-egress:3128
+      HTTPS_PROXY: http://komet-egress:3128
+      http_proxy: http://komet-egress:3128
+      https_proxy: http://komet-egress:3128
+      NO_PROXY: komet-ollama,komet-core,localhost,127.0.0.1
+      no_proxy: komet-ollama,komet-core,localhost,127.0.0.1
+    networks: [engine, engine-out]
+
+  komet-egress:
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    build:
+      context: ..
+      dockerfile: services/komet-egress/Dockerfile
+    image: komet/komet-egress:${KOMET_VERSION:-0.1.0-w1}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 2
+    networks: [engine-out, out]
+
+  komet-core:
+    environment:
+      KOMET_HUB_INTERNET: "1"   # so that KOMET is told it can reach the internet, and the page says so
+
+networks:
+  engine-out: { internal: true }   # the engine and the proxy; no route out
+  out: {}                          # the proxy's route out

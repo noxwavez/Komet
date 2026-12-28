@@ -1,0 +1,23 @@
+# Every pull request, text too: nothing personal enters the repository. Under a minute.
+name: scan
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: scan-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Personal-data scan
+        env:
+          # Extra private terms, one per line; never written to the repo or the log. Empty when the secret is not set.
+          KOMET_PRIVATE_TERMS: ${{ secrets.KOMET_PRIVATE_TERMS }}
+        run: bash scripts/ci/personal-data-scan.sh

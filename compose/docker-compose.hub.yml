@@ -1,0 +1,143 @@
+# The hub stack: KOMET's own front (komet-core with the hub), the agent engine and Ollama, all in containers,
+# the same on Linux and on Docker Desktop. Started by scripts/hub/komet-hub.sh.
+#
+#   hub page        http://localhost:${KOMET_HUB_PORT:-3090}/hub/   (published to this computer only)
+#   komet-engine    the agent engine; on the internal network only, never published; komet-core holds its key
+#   komet-ollama    the model server with the measured settings (docs/PERFORMANCE.md); never published
+#   komet-stt       speech input (faster-whisper, on the processor); never published; komet-core alone reaches it
+#
+# The engine has no way out to the internet here. compose/docker-compose.hub.internet.yml adds one (a runtime
+# choice of the person who runs KOMET, off unless that file is named).
+name: ${KOMET_HUB_PROJECT:-komet-hub}
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  komet-ollama:
+    <<: *common
+    image: ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
+    user: "${KOMET_UID:?}:${KOMET_GID:?}"
+    environment:
+      HOME: /tmp
+      OLLAMA_MODELS: /models
+      OLLAMA_KEEP_ALIVE: "${KOMET_HUB_LOADED:--1}"   # how long the model stays loaded after its last use (komet-hub.sh loaded); -1: always
+      OLLAMA_NO_CLOUD: "true"
+      # How much of the graphics card Ollama leaves free when it places a model, in MiB. The room is needed: while a
+      # long context is read the model server takes more than it holds at rest. The figure is from
+      # measurements on the laptop with KOMET's model before Gemma 4.
+      # A setting, because another card or model needs its own figure.
+      LLAMA_ARG_FIT_TARGET: "${KOMET_FIT_TARGET_MIB:-2560}"
+      # What the model has read is kept on the card at 8 bits instead of 16: half the room for the same context, so
+      # more of the model itself stays on the card.
+      LLAMA_ARG_CACHE_TYPE_K: "${KOMET_KV_CACHE:-q8_0}"
+      LLAMA_ARG_CACHE_TYPE_V: "${KOMET_KV_CACHE:-q8_0}"
+      # The computer's memory the model server may use to keep conversations it has read, in MiB, so that going back to
+      # one does not mean reading it again. 8192 is the model server's own figure;
+      # komet-hub.sh sets 49152 in komet-hub.env on a computer with 96 GiB of memory or more.
+      LLAMA_ARG_CACHE_RAM: "${KOMET_CONVERSATION_RAM_MIB:-8192}"
+    volumes:
+      - ${KOMET_HOME:?}/models:/models
+    gpus: all
+    networks: [engine, pulls]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 20s
+      timeout: 5s
+      start_period: 20s
+
+  # The engine by digest, unchanged, with the tools the agent uses in its workspace already installed
+  # (services/komet-engine/Dockerfile): it has no internet here, so tests, tables, charts and documents must work
+  # without it.
+  komet-engine:
+    <<: *common
+    build:
+      context: ..
+      dockerfile: services/komet-engine/Dockerfile
+    image: komet/komet-engine:${KOMET_VERSION:-0.1.0-w1}
+    # The upstream image lets its user become root with sudo. Not here: nothing in this container gains privileges.
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      OH_SESSION_API_KEYS_0: ${KOMET_ENGINE_KEY:?}
+      OPENHANDS_SUPPRESS_BANNER: "1"
+      # The engine's model library fetches a price table from GitHub when it starts, if it has a way out. KOMET's
+      # model is local and has no price: the library uses the copy it carries, and asks nobody.
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      # The browser library's own switches for its usage reports and its cloud. Named off here; on the laptop the
+      # proxy's log was the same with and without them, so the policy file and the proxy are what is relied on.
+      ANONYMIZED_TELEMETRY: "false"
+      BROWSER_USE_CLOUD_SYNC: "false"
+      # "1": the agent's `handoff` program answers (komet-hub.sh team on). It only answers; komet-core, told the same
+      # below, is what starts a specialist, so setting this by hand in a terminal starts nothing.
+      KOMET_HUB_TEAM: ${KOMET_HUB_TEAM:-1}
+    volumes:
+      - hub-workspace:/workspace
+    pids_limit: 4096
+    mem_limit: ${KOMET_ENGINE_MEMORY:-16g}
+    networks: [engine]
+    # no ports: only komet-core reaches the engine
+
+  # Speech input for the page's microphone button. Built here from services/komet-stt, never published or pushed
+  # (docs/SPEECH-INPUT-LICENCES.md); the model is in the image.
+  # On the processor, so it takes nothing from the graphics card. No host port, no folder, no way out.
+  komet-stt:
+    <<: *common
+    build:
+      context: ..
+      dockerfile: services/komet-stt/Dockerfile
+    image: komet/stt:e8d7d079f1f7
+    read_only: true
+    tmpfs:
+      - /tmp:size=96m,mode=1777   # a recording over 1 MB is held here while it is read, then removed
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 2g
+    cpus: 4
+    environment:
+      KOMET_STT_THREADS: "4"
+    networks: [speech]
+
+  komet-core:
+    <<: *common
+    build:
+      context: ..
+      dockerfile: services/komet-core/Dockerfile
+    image: komet/komet-core:${KOMET_VERSION:-0.1.0-w1}
+    depends_on: [komet-engine, komet-ollama, komet-stt]
+    environment:
+      KOMET_ENGINE_URL: http://komet-engine:8000
+      KOMET_ENGINE_KEY: ${KOMET_ENGINE_KEY:?}
+      KOMET_HUB_OLLAMA_URL: http://komet-ollama:11434
+      KOMET_HUB_MODEL: ${KOMET_HUB_MODEL:-komet-gemma-128k}
+      KOMET_HUB_CONTEXT: ${KOMET_HUB_CONTEXT:-131072}   # the alias's num_ctx; the engine is told how to share it out
+      KOMET_HUB_MODEL_BASE: ${KOMET_HUB_MODEL_BASE:-gemma4:26b-a4b-it-qat}   # the model in use, by its own name (komet-hub.sh model use)
+      KOMET_HUB_MODEL_OWN: gemma4:26b-a4b-it-qat   # the one KOMET was tested with: versions.lock agent_model.base
+      KOMET_HUB_LOADED: "${KOMET_HUB_LOADED:--1}"   # as OLLAMA_KEEP_ALIVE above
+      KOMET_HUB_LISTEN_URL: http://komet-stt:8713
+      KOMET_HUB_HOME: ${KOMET_HOME:?}   # only its name, for Settings to show at this computer; the folder itself is not given
+      KOMET_HUB_STREAM: ${KOMET_HUB_STREAM:-1}   # "0": answers arrive whole instead of word by word
+      KOMET_HUB_BROWSER: ${KOMET_HUB_BROWSER:-0}   # "1": the agent has the engine's browser (komet-hub.sh browser on)
+      KOMET_HUB_TEAM: ${KOMET_HUB_TEAM:-1}   # "1": KOMET can hand work to its specialists (komet-hub.sh team on)
+      KOMET_HUB_TASKS: ${KOMET_HUB_TASKS:-0}   # "1": KOMET runs tasks at their times (komet-hub.sh tasks on); "0": they are kept, none runs
+      KOMET_HUB_TZ: ${KOMET_HUB_TZ:-UTC}   # this computer's time zone, for the times of tasks (komet-hub.sh fills it in)
+      KOMET_HUB_INTERNET: "0"   # "1" only in docker-compose.hub.internet.yml, which also gives the engine its way out
+      KOMET_HUB_ORIGINS: http://localhost:${KOMET_HUB_PORT:-3090},http://127.0.0.1:${KOMET_HUB_PORT:-3090}
+    ports:
+      - "127.0.0.1:${KOMET_HUB_PORT:-3090}:3090"
+    volumes:
+      - ${KOMET_HOME:?}/data/core:/data
+      - ${KOMET_HOME:?}/said:/said:ro   # when the last backup was made (backup.json), for Settings; written by komet-hub.sh, only read here
+    networks: [engine, speech, front]
+
+networks:
+  engine: { internal: true }   # core, engine and Ollama; no route out
+  speech: { internal: true }   # core and the speech service; no route out
+  front: {}                    # carries the published hub port
+  pulls: {}                    # Ollama's way out, used only when a model is fetched
+
+volumes:
+  hub-workspace: {}

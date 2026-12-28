@@ -1,0 +1,86 @@
+# Pinned versions for KOMET. Every image, package and model used by KOMET is listed here.
+# Update only through a reviewed commit.
+speech_stt:
+  # Speech input. Built on the person's computer from services/komet-stt; never published or pushed (docs/SPEECH-INPUT-LICENCES.md).
+  # content_sha256 is the SHA-256 of the service's files (services/komet-core/tests/test_speech_input_config.py says
+  # how); the image tag is its first twelve characters, so a changed service always gets a new tag.
+  image: komet/stt:e8d7d079f1f7
+  content_sha256: e8d7d079f1f77e816b43da1d50d93bc408268d8648bcbd9f5b76d950b1829150
+  engine: faster-whisper 1.2.1 on CTranslate2 4.9.5, int8, on the processor
+  model: Systran/faster-whisper-small.en   # OpenAI Whisper small.en converted for CTranslate2; MIT
+  model_revision: d1d751a5f8271d482d14ca55d9e2deeebbae577f
+  model_sha256: 62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a   # model.bin, 483,545,366 bytes
+agent_engine:
+  # The hub's agent engine: the OpenHands agent server (MIT). By digest only.
+  # Never published to the host: only komet-core reaches it, with a key it holds (compose/docker-compose.hub.yml).
+  image: ghcr.io/openhands/agent-server@sha256:5c02fecb081d323a4b1969e681d74debaf3484ebf23f603bae2af5c8b2e096c6
+  version: 1.73.1   # the server's own answer
+hub_ollama:
+  # Ollama in a container for the hub stack (MIT), by digest.
+  image: ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
+  version: 0.40.26
+agent_model:
+  # The agent's model: Gemma 4 26B-A4B by Google (US), as Ollama's library offers it. Free and local.
+  base: gemma4:26b-a4b-it-qat   # 15 GB; Apache-2.0
+  alias: komet-gemma-128k       # komet-gemma-<size>k: `komet-hub.sh context` makes the others (32k, 64k, 256k)
+  context: 131072               # 128K; the model reads up to 256K
+  kv_cache: q8_0                # what was read is kept at 8 bits (LLAMA_ARG_CACHE_TYPE_K and _V)
+  batch: 2048                   # prompt batch
+agent_draft:
+  # Google's drafter for the agent's model (google/gemma-4-26B-A4B-it-qat-q4_0-unquantized-assistant), converted by Unsloth: it
+  # guesses words ahead and the model checks them. Fetched by `komet-hub.sh model` and with a new model; used only when
+  # size and SHA-256 match. Apache-2.0.
+  repo: unsloth/gemma-4-26B-A4B-it-qat-GGUF
+  revision: 7b92b5b28818151e8669af2e45e88d6086f490dd
+  file: MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf
+  bytes: 461785600
+  sha256: 75f58e20c32281d1adc086c0569d53f147e8d81a7b8493cf4a73a028415f67af
+python_base: python:3.12.12-slim-trixie
+python:
+  fastapi: 0.163.1
+  uvicorn: 0.54.0
+  pydantic: 2.14.3
+  httpx: 0.28.1
+  httpcore: 1.0.9
+  websockets: "17.4"   # komet-core listens on the agent engine's event socket for an answer's words as they are written
+  pyyaml: 6.0.3
+  pypdf: 7.1.0
+  python-docx: 1.2.0
+  python-pptx: 1.0.2
+  openpyxl: 3.1.5
+  lxml: 6.1.3
+  pytest: 9.2.0
+  respx: 0.23.1
+  ruff: 0.17.5
+  anyio: 4.16.0         # pytest plugin for async tests
+  python-multipart: 0.0.37   # komet-stt: the form a recording is posted in
+  # komet-stt's speech engine (services/komet-stt/requirements-engine.txt), in its image only
+  faster-whisper: 1.2.1
+  ctranslate2: 4.9.5
+  av: 18.1.1            # 18.x: faster-whisper 1.2.1 does not run on PyAV 19
+  tokenizers: 0.23.3
+  onnxruntime: 1.32.0
+  huggingface-hub: 2.8.0
+  numpy: 2.5.5
+  # komet-engine's workspace tools (services/komet-engine/requirements.txt), in its image only, with pytest, numpy,
+  # openpyxl, python-docx, python-pptx, pypdf, lxml and pyyaml above. Licences: Apache-2.0, BSD, MIT, MIT-CMU and
+  # the Matplotlib licence (BSD-compatible).
+  requests: 2.34.2
+  pandas: 3.1.2
+  matplotlib: 3.11.2
+  pillow: 13.0.0
+  beautifulsoup4: 4.15.0
+  reportlab: 5.2.0
+  pypdfium2: 5.16.1     # draws a PDF's pages for the hub's document preview (services/komet-engine/docpages.py); BSD-3-Clause or Apache-2.0, as PDFium is
+engine_office:
+  # LibreOffice without a screen and three font families in the engine image, for the pages of the hub's document
+  # preview (services/komet-engine/Dockerfile, docpages.py). Installed from the base image's Debian 13 (trixie) by
+  # name, not by version: Debian keeps only the newest build of a package in a release, so a pinned line stops
+  # building at the next security update. These are the versions installed when the image was built and
+  # tested. They came with 87 packages Debian installs with them (93 in all), each with its licence under
+  # /usr/share/doc/<package>/copyright in the image; /opt/komet-office-versions.txt in the image lists every one
+  # with its version, as built. No Java and no screen parts are installed.
+  libreoffice: 4:26.8.3.1-0+deb13u1     # the -writer, -calc and -impress -nogui packages and their core; MPL-2.0, parts LGPL-3+, GPL-2+, Apache-2.0, MIT
+  fonts-liberation2: 1:2.1.5-3          # the widths of Arial, Times New Roman, Courier New; SIL OFL-1.1
+  fonts-crosextra-carlito: 20230309-2   # the widths of Calibri; SIL OFL-1.1
+  fonts-crosextra-caladea: 20200211-2   # the widths of Cambria; SIL OFL-1.1

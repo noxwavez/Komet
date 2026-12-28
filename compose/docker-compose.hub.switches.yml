@@ -1,0 +1,11 @@
+# Switches in the page's Settings. Off unless this file is named: scripts/hub/komet-hub.sh switches on (remembered).
+#
+# komet-core gets two small folders and nothing else: one where it leaves a request, one it can only read, where
+# scripts/hub/komet_switch.py on the computer writes what came of it. No socket, no port, no way to run anything.
+services:
+  komet-core:
+    environment:
+      KOMET_HUB_SWITCHES: "1"
+    volumes:
+      - ${KOMET_HOME:?}/switch/ask:/switch/ask
+      - ${KOMET_HOME:?}/switch/said:/switch/said:ro

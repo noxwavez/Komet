@@ -1,0 +1,37 @@
+# Every pull request that changes more than text: lint and the unit tests. Linux only, a few minutes. Docker, the
+# models and the graphics card are not here: stand-ins take their place.
+name: ci
+on:
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            services/*/requirements.txt
+      - name: Install pinned deps
+        run: |
+          pip install -r requirements-dev.txt -r services/komet-core/requirements.txt \
+            -r services/komet-stt/requirements.txt
+      - name: Lint
+        run: ruff check .
+      - name: komet-core
+        run: cd services/komet-core && python -m pytest -q
+      - name: komet-stt (its route with a stand-in engine; the speech engine is only in the image a person's computer builds)
+        run: cd services/komet-stt && python -m pytest -q tests

@@ -1,0 +1,4 @@
+# KOMET feature flags. There is one: the hub. The hub's own switches (internet, browser, context) are not flags here but
+# commands of scripts/hub/komet-hub.sh, remembered in komet-hub.env.
+features:
+  hub:               { enabled: true, reason: "the hub page, KOMET's own sign-in and the gateway to the agent engine, mounted at /hub on komet-core's listener only where an engine key is configured (the hub stack, compose/docker-compose.hub.yml); without the key nothing is mounted" }

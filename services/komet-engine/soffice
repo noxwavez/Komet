@@ -1,0 +1,6 @@
+#!/bin/sh
+# `soffice` and `libreoffice` for the agent's own shell: LibreOffice with its own libraries. The engine's image sets
+# LD_LIBRARY_PATH for its server, and with that LibreOffice looks past its own folder and does not start ("libreglo.so:
+# cannot open shared object file"), so the agent could not turn a document into a PDF to look at its pages.
+unset LD_LIBRARY_PATH
+exec /usr/lib/libreoffice/program/soffice "$@"

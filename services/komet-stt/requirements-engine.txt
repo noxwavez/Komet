@@ -1,0 +1,9 @@
+# The speech engine. Installed in the image only; the unit tests run without it.
+faster-whisper==1.2.1
+ctranslate2==4.9.5
+# 18.x: faster-whisper 1.2.1 opens audio with an argument that PyAV 19 no longer accepts.
+av==18.1.1
+tokenizers==0.23.3
+onnxruntime==1.32.0
+huggingface-hub==2.8.0
+numpy==2.5.5

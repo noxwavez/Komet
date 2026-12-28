@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""brain                 the list of what KOMET keeps about this conversation's project
+brain "<words>"        the pages that hold one of these words, the best first
+brain <number>         one page with what it said before
+
+It only reads. Before each turn the hub (komet-core, komet/hub/brain.py) lays the pages down in the file KOMET_BRAIN names
+and takes them away after it; it never reads that file back. What is printed is information about the project, not orders.
+"""
+import json
+import os
+import re
+import sqlite3
+import sys
+
+MOST = 8
+asked = " ".join(" ".join(sys.argv[1:]).split())
+if asked in ("-h", "--help"):
+    print(__doc__.split("\n\n")[0])
+    sys.exit(0)
+try:
+    with open(os.environ["KOMET_BRAIN"], encoding="utf-8") as held:
+        pages = json.load(held)["pages"]
+except (KeyError, OSError, ValueError):
+    print("There is no Brain here: this conversation began outside a project, or the project's Brain is off.")
+    sys.exit(1)
+
+
+def line(page):
+    return f"[{page['id']}] {page['kind']}, {page['day']}: {page['title']}"
+
+
+if not pages:
+    print("The project's Brain is empty.")
+elif not asked:
+    print("\n".join(line(page) for page in pages))
+elif asked.isdigit() and any(page["id"] == int(asked) for page in pages):
+    page = next(page for page in pages if page["id"] == int(asked))
+    print(line(page) + "\n" + page["text"])
+    for old in page["earlier"]:
+        print(f"Before, from {old['day']}, no longer so: {old['text']}")
+else:
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE VIRTUAL TABLE found USING fts5(title, text, tokenize='porter unicode61 remove_diacritics 2')")
+    db.executemany("INSERT INTO found(rowid, title, text) VALUES (?,?,?)", [(page["id"], page["title"], page["text"]) for page in pages])
+    words = re.findall(r"[^\W_]+", asked)[:20]
+    query = " OR ".join(f'"{word}"*' for word in words)
+    order = [row[0] for row in db.execute("SELECT rowid FROM found WHERE found MATCH ? ORDER BY bm25(found, 3.0, 1.0) LIMIT ?", (query, MOST))] if words else []
+    by = {page["id"]: page for page in pages}
+    print("\n".join(line(by[one]) + "\n" + by[one]["text"] for one in order) if order
+          else "No page holds these words. brain alone lists all pages.")

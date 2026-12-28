@@ -1,0 +1,28 @@
+# setup/windows/1-Prepare-Windows.ps1 in the PowerShell that Windows 11 has. Runs only when setup/windows changes.
+name: setup-windows
+on:
+  pull_request:
+    paths: ["setup/windows/**", ".github/workflows/setup-windows.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: setup-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests with stand-ins
+        run: |
+          Import-Module Pester -MinimumVersion 5.0
+          Invoke-Pester -Path setup/windows/tests -CI
+      - name: Trial on a virtual disk
+        run: ./setup/windows/tests/Trial-OnWindows.ps1
