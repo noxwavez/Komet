@@ -67,10 +67,12 @@ def add_brain(hub, *, store, conversations, words, learner, account_of, body_of,
 
     @hub.post("/api/projects/{project}/brain/update")
     async def update_brain(project: str, request: Request):
-        """Read now what was said since the last time, as soon as no turn is under way."""
+        """Read now what was said since the last time, as soon as no turn is under way; with {"again": true} everything that was said."""
         account, row = await mine(request, project, change=True)
         if learner is None or row["archived"] or not (await asyncio.to_thread(store.state, account.id, project))["on"]:
             raise refuse(409, "This project's Brain does not learn: it is off or the project is archived.")
+        if (await body_of(request)).get("again") is True:
+            await asyncio.to_thread(lambda: store.unlearn([one for one, _, where in conversations.in_projects() if where == project]))
         learner.want(account.id, project)
         return answer(202, {"doing": learner.doing(project)})
 

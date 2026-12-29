@@ -40,7 +40,7 @@ async function did(work,words){
   catch(error){if(id===project)tell(error.message,true);return false}
 }
 function state(){
-  $("br-on").checked=held.on;$("br-update").disabled=!held.on||!held.learns||!!held.doing;$("br-state").classList.remove("bad");
+  $("br-on").checked=held.on;$("br-again").disabled=$("br-update").disabled=!held.on||!held.learns||!!held.doing;$("br-state").classList.remove("bad");
   $("br-state").textContent=said||(!held.on?"The Brain is off for this project: nothing is learned, and no conversation is given these pages.":
     held.doing==="reading"?"KOMET is reading what was said …":held.doing?"KOMET reads as soon as no conversation is at work.":
     !held.learns?"Nothing is learned here now.":held.looked?"Last read "+time(held.looked)+": "+held.said+".":"KOMET reads by itself when nobody has used it for a few minutes.");
@@ -100,6 +100,7 @@ function form(page){
 $("br-new").addEventListener("click",()=>{if(!held)return;$("br-find").value="";editing={id:0,kind:""};said="";draw()});
 $("br-find").addEventListener("input",()=>{clearTimeout(timer);editing=null;timer=setTimeout(load,200)});
 $("br-update").addEventListener("click",()=>did(()=>call("POST",address("/update"),{}),""));
+$("br-again").addEventListener("click",()=>did(()=>call("POST",address("/update"),{again:true}),""));
 $("br-on").addEventListener("change",()=>{const on=$("br-on").checked;did(()=>call("PUT",address(),{on}),on?"On. What was said while it was off is not read.":"")});
 $("br-orphans-keep").addEventListener("click",()=>did(()=>call("POST",address("/orphans"),{keep:true}),"Kept."));
 $("br-orphans-drop").addEventListener("click",async()=>{

@@ -30,7 +30,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 KINDS = {"overview": "Overview", "decisions": "Decisions", "people": "People and things", "howto": "How-tos", "questions": "Open questions"}
-TITLE, TEXT, PAGES, EARLIER = 80, 500, 200, 20
+TITLE, TEXT, PAGES, EARLIER = 80, 1200, 200, 20
 BLOCK = 3000  # characters a new conversation is given of it
 INDEX = 1200  # of these at most so many for the titles of pages that did not fit
 _SCHEMA = """
@@ -326,6 +326,11 @@ class BrainStore:
     def learned(self, conversation: str, upto: str, *, failed: int = 0) -> None:
         with self._whole() as db:
             db.execute("INSERT OR REPLACE INTO learned (conversation, upto, failed) VALUES (?,?,?)", (conversation, upto, failed))
+
+    def unlearn(self, conversations) -> None:
+        """These are read from their beginning again, because the person asked for it. What they deleted stays deleted."""
+        with self._whole() as db:
+            db.executemany("DELETE FROM learned WHERE conversation=?", [(one,) for one in conversations])
 
     def looked(self, account: str, project: str, said: str) -> None:
         """When KOMET last looked for something to learn, and what came of it in one sentence."""

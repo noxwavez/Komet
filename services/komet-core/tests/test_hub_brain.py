@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from test_hub_gateway import BROWSER, Hub
+from test_hub_gateway import BROWSER, PASSWORD, Hub
 from test_hub_list import node, page
 from test_hub_project_settings import HOME
 from test_hub_projects import cheap_hash, project, run, start  # noqa: F401  the fixture is used by name
@@ -356,9 +356,46 @@ def test_update_now_does_not_wait_for_the_quiet_time_but_for_a_turn(hub):
     assert not world.tick(60) and world.learner.doing(world.mine) == "waiting"
     world.turns, world.loaded = 0, False
     assert world.tick(6) and world.pages() == ["The mover is Hansen."] and not world.tick() and world.learner.doing(world.mine) == ""
-    assert hub.brain.state("a1", world.mine)["said"] == "1 new"
+    assert hub.brain.state("a1", world.mine)["said"] == "1 conversation read, 1 new"
     world.learner.want("a1", world.mine)
-    assert not world.tick() and hub.brain.state("a1", world.mine)["said"] == "nothing new was said"
+    assert not world.tick() and hub.brain.state("a1", world.mine)["said"] == "nothing was said since the last reading"
+
+
+def test_what_several_conversations_came_to_is_said_together_and_can_be_read_again(hub):
+    world = World(hub, HANSEN)
+    world.said("What is the van like?", "It is blue.", day=28)
+    world.learner.want("a1", world.mine)
+    assert world.tick(6) and world.tick() and not world.tick()
+    assert hub.brain.state("a1", world.mine)["said"].startswith("2 conversations read, 1 new")
+    hub.brain.unlearn([world.talk])
+    world.learner.want("a1", world.mine)
+    assert world.tick(6) and not world.tick() and len(world.asked) == 3 and world.pages() == ["The mover is Hansen."]
+    assert hub.brain.state("a1", world.mine)["said"] == "1 conversation read, nothing new to keep"
+
+
+def test_a_page_written_anew_is_a_change_whatever_the_model_calls_it():
+    pages = {4: {"id": 4, "kind": "people", "title": "HX-9", "text": "It reaches 20 GHz."}}
+    said = [("t", "you", "What connections are on the HX-9?"), ("t", "komet", "The device has a USB 2.0 port.")]
+    change = {"do": "add", "page": 4, "kind": "people", "title": "hx-9", "from": [1, 2],
+              "text": "It reaches 20 GHz. It has a USB 2.0 port. from 1, 2"}
+    assert learn.why_not(change, said, pages) == "has a number nobody said"
+    right = learn.meant(change, pages)
+    assert (right["do"], right["page"], right["text"]) == ("change", 4, "It reaches 20 GHz. It has a USB 2.0 port.")
+    assert not learn.why_not(right, said, pages)
+    new = learn.meant({**change, "text": "It has a USB 2.0 port."}, pages)
+    assert new["do"] == "extend" and learn.joined(new, pages)["text"] == "It reaches 20 GHz. It has a USB 2.0 port."
+    left = {4: {**pages[4], "text": "It reaches 20 GHz. from 2"}}
+    assert learn.joined(new, left)["text"] == "It reaches 20 GHz. It has a USB 2.0 port."
+    assert learn.joined({**new, "text": "It reaches 20 GHz."}, pages) is None  # it says that already
+    full = {4: {**pages[4], "text": "x" * (learn.TEXT - 5)}}
+    more = learn.joined(new, full)
+    assert (more["do"], more["page"], more["title"], more["text"]) == ("add", None, "HX-9 (more)", "It has a USB 2.0 port.")
+    assert learn.meant({**new, "page": 9}, {})["do"] == "add"  # there is no such page
+    assert learn.meant({**change, "page": None}, pages)["page"] == 4  # the same title is the same page
+    other = learn.meant({**change, "title": "USB port"}, pages)
+    assert (other["do"], other["page"]) == ("add", None)
+    for text in ("The parts come from 2", "It is made from 7.", "The train leaves. It runs from 9"):  # not its messages, or part of a sentence
+        assert learn.meant({**change, "text": text}, pages)["text"] == text
 
 
 def test_a_failed_reading_waits_for_the_night_and_the_third_is_passed_over(hub):
@@ -677,4 +714,19 @@ def test_the_brains_part_of_the_page_is_served_and_builds_from_text_alone(hub):
         assert answer.status_code == 200 and answer.headers["content-type"].startswith("text/javascript")
         assert not any(never in answer.text for never in ("innerHTML", "insertAdjacentHTML", "eval(", "localStorage", "https://"))
         assert home.index("brain.js") < home.index("project.js")
+    run(scenario())
+
+
+def test_read_all_again_begins_at_the_beginning_of_this_projects_conversations_only(hub):
+    async def scenario():
+        async with hub.signed() as client:
+            mine, other = [(await client.post("/hub/api/projects", json={"name": name}, headers=BROWSER)).json()["id"] for name in ("House", "Boat")]
+            account = hub.accounts.sign_in("owner@example.org", PASSWORD)[0].id
+            talks = [hub.conversations.create(account, "Talk", project) for project in (mine, other)]
+            for talk in talks:
+                hub.brain.learned(talk, "2026-12-29T00:00:00")
+            for body, left in (({}, 2), ({"again": "yes"}, 2), ({"again": True}, 1)):
+                assert (await client.post(f"/hub/api/projects/{mine}/brain/update", json=body, headers=BROWSER)).status_code == 202
+                assert len(hub.brain.upto()) == left
+            assert list(hub.brain.upto()) == [talks[1]]
     run(scenario())
