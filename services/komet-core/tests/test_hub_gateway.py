@@ -15,7 +15,7 @@ from komet.hub.accounts import AccountStore
 from komet.hub.agent import HOOKS, agent_spec
 from komet.hub.app import COOKIE, create_hub, origins
 from komet.hub.brain import BrainStore
-from komet.hub.engine import Engine
+from komet.hub.engine import Engine, in_folder
 from komet.hub.keep import Keeper
 from komet.hub.memory import MemoryStore
 from komet.hub.settings import SettingsStore
@@ -162,6 +162,9 @@ class FakeEngine:
                 files.update({new + name[len(old):]: data for name, data in mine.items()})
                 said = {"files": words[4] if len(words) == 5 else None, "copied": len(mine), "left": 0}
                 return httpx.Response(200, json={"exit_code": 0, "stdout": json.dumps(said) + "\n"})
+            if command.startswith("check-document "):  # tests/test_engine_check_document.py tries the program itself
+                self.__dict__.setdefault("measures", []).append(shlex.split(command)[1:])
+                return httpx.Response(200, json={"exit_code": 0, "stdout": getattr(self, "measured", "")})
             if command.startswith("python3 /opt/komet/browserfeed.py "):  # the live feed: tells the door a test holds open
                 return httpx.Response(200, json={"exit_code": 0, "stdout": getattr(self, "feed_says", "") + "\n"})
             if command.startswith("rm -rf -- "):
@@ -490,7 +493,8 @@ def test_a_conversation_is_started_with_the_servers_own_id_folder_and_model(hub)
         assert start["conversation_id"] == conversation and start["workspace"]["working_dir"] == f"/workspace/hub/{account.id}/{conversation}"
         assert start["agent"]["llm"]["model"] == "openai/komet-gemma-32k" and start["agent"]["llm"]["base_url"] == "http://komet-ollama:11434/v1"
         assert [tool["name"] for tool in start["agent"]["tools"]] == ["terminal", "file_editor"]
-        assert start["agent"] == agent_spec(model="komet-gemma-32k", model_url="http://komet-ollama:11434/v1", context=32768)
+        assert start["agent"] == in_folder(agent_spec(model="komet-gemma-32k", model_url="http://komet-ollama:11434/v1", context=32768),
+                                           start["workspace"]["working_dir"])
         assert start["hook_config"] == HOOKS  # KOMET's guard, named by the server; the page has no say in it
         assert send_path == f"/api/conversations/{conversation}/events" and message["run"] is True
         assert message["content"] == [{"type": "text", "text": "List the files."}] and len(message["message_id"]) == 36

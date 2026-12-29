@@ -2,6 +2,7 @@
 
 What the engine does is a stand-in here; the hub's part is what is held."""
 import asyncio
+import base64
 import time
 
 import pytest
@@ -11,7 +12,7 @@ from test_hub_team import TeamHub, begin, handed, quiet, read, run, texts, until
 from komet.hub import accounts as accounts_module
 from komet.hub import app as app_module
 from komet.hub import second, team
-from komet.hub.second import ASK, DONE, NOTE, UNCERTAIN, Work, look_of, written_by
+from komet.hub.second import ASK, DONE, NOTE, PAPER, UNCERTAIN, Work, look_of, written_by
 from komet.hub.settings import SettingsStore
 from komet.hub.words import spoken
 
@@ -42,7 +43,7 @@ class LookHub(TeamHub):
 
     def looks(self, name):
         """The requests for a second look that reached the engine."""
-        return [body for body in self.engine.sent(name) if body["content"][0]["text"] == ASK]
+        return [body for body in self.engine.sent(name) if ASK in (text := body["content"][0]["text"]) or text.startswith(PAPER.split("{")[0])]
 
 
 @pytest.fixture
@@ -364,3 +365,112 @@ def test_a_throwaway_script_elsewhere_is_nothing_made():
 
 def test_the_one_look_of_a_message_has_one_id():
     assert look_of("a") == look_of("a") != look_of("b") and second.LEAST == 8
+
+
+FOUND = "essay.docx\n- PROBLEM: Words, without the title page and the list of sources: 750, and 1,500 was asked for: 750 too few."
+MAKER = "from docx import Document\nDocument().save('essay.docx')"
+
+
+@pytest.mark.parametrize("how", [{"path": "{here}/make.py", "wrote": MAKER}, {"path": "make.py", "wrote": MAKER},
+                                 {"path": "{here}/essay.md", "wrote": "The sky"}])
+def test_a_document_is_measured_and_checked_however_short_the_work_was(hub, how):
+    async def scenario():
+        async with hub.signed() as client:
+            hub.engine.measured = FOUND
+            name = await looked(hub, client, text="Write an essay of 1,500 words.", steps=2, **how)
+            asked = hub.looks(name)[0]["content"][0]["text"]
+            assert asked == PAPER.replace("{found}", FOUND) and ASK not in asked
+            words = hub.engine.measures[0]
+            assert base64.b64decode(words[words.index("--asked") + 1]).decode() == "Write an essay of 1,500 words." and "--office" not in words
+            wrote = next(event for event in hub.engine.conversations[name]["events"] if event.get("source") == "user")
+            assert words[words.index("--since") + 1] == wrote["timestamp"]
+            data = await read(client, name)
+            assert data["checking"] and "PROBLEM" not in str(data["items"])  # the page is told that it checks, not the words
+            hub.engine.ends(name, answer="It has 1,512 words now.")
+            await quiet(hub, name)
+            assert len(hub.looks(name)) == 1
+    run(scenario())
+
+
+def test_a_document_nothing_was_measured_in_is_not_checked_and_nor_is_a_note(hub):
+    async def scenario():
+        async with hub.signed() as client:
+            name = await program(hub, client, steps=2, path="{here}/make.py", wrote=MAKER)  # it made no document after all
+            await none_came(hub, name)
+            hub.engine.measured = FOUND
+            name = await program(hub, client, steps=2, path="{here}/AGENTS.md", wrote="Decided: blue.")
+            await none_came(hub, name)
+    run(scenario())
+
+
+def test_a_program_that_comes_with_a_document_is_checked_for_both(hub):
+    async def scenario():
+        async with hub.signed() as client:
+            hub.engine.measured = FOUND
+            name = await looked(hub, client)
+            assert hub.looks(name)[0]["content"][0]["text"] == ASK + "\n\n" + PAPER.replace("{found}", FOUND)
+            assert "--office" in hub.engine.measures[0]  # a program's own notes are no document
+    run(scenario())
+
+
+def test_the_switch_off_measures_nothing(hub):
+    async def scenario():
+        async with hub.signed() as client:
+            hub.engine.measured = FOUND
+            await client.put("/hub/api/settings", json={"recheck": False}, headers=BROWSER)
+            name = await program(hub, client, steps=2, path="{here}/make.py", wrote=MAKER)
+            await none_came(hub, name)
+            assert not getattr(hub.engine, "measures", [])
+    run(scenario())
+
+
+CLEAN = "essay.docx\n- Words, without the title page and the list of sources: 1,480, and 1,500 was asked for: met.\n- TO FILL IN by the person: [Name]"
+
+
+def test_a_document_that_measures_right_is_left_as_it_is_unless_the_person_asks(hub):
+    async def scenario():
+        async with hub.signed() as client:
+            hub.engine.measured = CLEAN
+            name = await program(hub, client, steps=2, path="{here}/make.py", wrote=MAKER)
+            await none_came(hub, name)
+            assert (await client.post(f"/hub/api/conversations/{name}/check", headers=BROWSER)).status_code == 202
+            assert hub.looks(name)[0]["content"][0]["text"] == PAPER.replace("{found}", CLEAN)
+    run(scenario())
+
+
+@pytest.mark.parametrize("after, says", [(CLEAN, None), (FOUND, "Measured after the check, and still not right. essay.docx: Words, without")])
+def test_what_is_still_wrong_after_the_check_is_told_from_the_measuring_and_once(hub, after, says):
+    async def scenario():
+        async with hub.signed() as client:
+            hub.engine.measured = FOUND
+            name = await looked(hub, client, steps=2, path="{here}/make.py", wrote=MAKER)
+            hub.engine.measured = after
+            hub.engine.ends(name, answer="It meets all requirements.")
+            await quiet(hub, name)
+            for again in (False, True):
+                data = await read(client, name)
+                notes = [item["text"] for item in data["items"] if item["kind"] == "note" and not item.get("check")]
+                assert not data["working"] and len(notes) == (1 if says else 0) and all(note.startswith(says) for note in notes), again
+                assert data["items"][-1]["text"].startswith(says or "It meets all")
+            assert len(hub.looks(name)) == 1
+    run(scenario())
+
+
+def test_only_a_few_of_many_faults_are_told_by_name():
+    told = second.still_wrong("a.docx\n" + "\n".join(f"- PROBLEM: Fault {n}." for n in range(6)) + "\nMeasure again: x")
+    assert told.endswith("a.docx: Fault 3. And 2 more.") and second.still_wrong(CLEAN) == ""
+    assert "exists: Smith, J. A book." in second.still_wrong("a.docx\n- NOT SHOWN TO EXIST: no address. Find it, or take it out: Smith, J. A book.")
+
+
+def test_a_document_it_got_stuck_at_is_taken_up_again_once(hub):
+    async def scenario():
+        async with hub.signed() as client:
+            hub.engine.measured = FOUND
+            name = await begin(client, "Write an essay of 1,500 words.")
+            works(hub, name, steps=2, path="{here}/make.py", wrote=MAKER)
+            hub.engine.ends(name, status="stuck")
+            await until(lambda: hub.looks(name), "the check")
+            hub.engine.ends(name, status="stuck")
+            await quiet(hub, name)
+            assert len(hub.looks(name)) == 1 and (await read(client, name))["items"][-1]["text"].startswith("Measured after the check")
+    run(scenario())

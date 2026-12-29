@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS cuts (
   conversation TEXT NOT NULL, event TEXT NOT NULL, text TEXT NOT NULL, told TEXT NOT NULL DEFAULT '', PRIMARY KEY (conversation, event));
 CREATE TABLE IF NOT EXISTS looks (
   conversation TEXT NOT NULL, id TEXT NOT NULL, turn TEXT NOT NULL, state TEXT NOT NULL, noted TEXT NOT NULL DEFAULT '',
-  PRIMARY KEY (conversation, id));
+  said TEXT NOT NULL DEFAULT '-', PRIMARY KEY (conversation, id));
 CREATE TABLE IF NOT EXISTS chosen (
   conversation TEXT PRIMARY KEY, tools TEXT NOT NULL, tell INTEGER NOT NULL DEFAULT 0);
 """
@@ -135,6 +135,8 @@ class ConversationStore:
                 self._db.execute(f"ALTER TABLE conversations ADD COLUMN {column} {kind}")
         if "settings" not in [row[1] for row in self._db.execute("PRAGMA table_info(projects)")]:
             self._db.execute("ALTER TABLE projects ADD COLUMN settings TEXT")
+        if "said" not in [row[1] for row in self._db.execute("PRAGMA table_info(looks)")]:  # those from before are over: '-'
+            self._db.execute("ALTER TABLE looks ADD COLUMN said TEXT NOT NULL DEFAULT '-'")
         if "at" not in [row[1] for row in self._db.execute("PRAGMA table_info(moves)")]:
             self._db.execute("ALTER TABLE moves ADD COLUMN at REAL NOT NULL DEFAULT 0")
         if not before:  # a store from before a project's settings: its conversations were told what there was, the description
@@ -274,11 +276,13 @@ class ConversationStore:
 
     # second looks (komet/hub/second.py): `id` is the id of the request for one, `turn` the person's message it is about.
     # "watch": to be decided when that turn ends; "sending", then "sent", "failed" or "uncertain". One that is not to be is dropped.
+    # `said`: what was still not right when one was over, for the person ('' until that was measured, '-' for nothing).
     def watch_look(self, conversation: str, turn: str, look: str) -> None:
         """The person writes: this turn is watched from now on, and the one before it no longer."""
         with self._lock:
             self._db.execute("DELETE FROM looks WHERE conversation=? AND state='watch'", (conversation,))
-            self._db.execute("INSERT OR IGNORE INTO looks (conversation, id, turn, state) SELECT id, ?, ?, 'watch' FROM conversations WHERE id=?",
+            self._db.execute("INSERT OR IGNORE INTO looks (conversation, id, turn, state, said) SELECT id, ?, ?, 'watch', '' "
+                             "FROM conversations WHERE id=?",
                              (look, turn, conversation))
 
     def drop_look(self, conversation: str, look: str | None = None) -> None:
@@ -288,7 +292,7 @@ class ConversationStore:
 
     def add_look(self, conversation: str, turn: str, look: str) -> None:
         with self._lock:
-            self._db.execute("INSERT INTO looks (conversation, id, turn, state) SELECT id, ?, ?, 'sending' FROM conversations WHERE id=?",
+            self._db.execute("INSERT INTO looks (conversation, id, turn, state, said) SELECT id, ?, ?, 'sending', '' FROM conversations WHERE id=?",
                              (look, turn, conversation))
 
     def open_look(self, conversation: str) -> dict | None:
@@ -296,15 +300,19 @@ class ConversationStore:
 
     def looks(self, conversation: str) -> list[dict]:
         with self._lock:
-            rows = self._db.execute("SELECT id, turn, state, noted FROM looks WHERE conversation=? ORDER BY state='watch', rowid",
+            rows = self._db.execute("SELECT id, turn, state, noted, said FROM looks WHERE conversation=? ORDER BY state='watch', rowid",
                                     (conversation,)).fetchall()
-        return [dict(zip(("id", "turn", "state", "noted"), row, strict=True)) for row in rows]
+        return [dict(zip(("id", "turn", "state", "noted", "said"), row, strict=True)) for row in rows]
 
     def move_look(self, conversation: str, look: str, was: str, state: str) -> bool:
         """Compare and set: of two that want to move it from `was`, one does."""
         with self._lock:
             return self._db.execute("UPDATE looks SET state=? WHERE conversation=? AND id=? AND state=?",
                                     (state, conversation, look, was)).rowcount == 1
+
+    def say_look(self, conversation: str, look: str, said: str) -> None:
+        with self._lock:
+            self._db.execute("UPDATE looks SET said=? WHERE conversation=? AND id=? AND said=''", (said, conversation, look))
 
     def note_look(self, conversation: str, look: str, at: str) -> None:
         """Where in the conversation it was first said that it did not go."""

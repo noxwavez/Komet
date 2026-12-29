@@ -53,9 +53,38 @@ def step(given: dict, own: str, session) -> str | None:
             return f"Nothing was changed: `insert_line` is a line of {name}, from 0 to {len(text.splitlines())}."
         count = text.count(given.get("old_str") or "") if given.get("old_str") else 0
         return (f"Nothing was changed: that `old_str` is in {name} {count} times. Give more of the lines around it, so that it is there once."
-                if count > 1 else f"Nothing was changed: that `old_str` is not in {name}. Look at the file with `view` and copy the text exactly.")
+                if count > 1 else f"Nothing was changed: that `old_str` is not in {name}. "
+                                  f"{elsewhere(path, given) or parts_at(text, given.get('old_str') or '')}")
     write(path, after.replace("\n", lines))
     return f"{DONE} {name} was changed.{AGAIN}"
+
+
+def elsewhere(path: str, given: dict) -> str | None:
+    """The file beside it that the edit does fit. Seen on the laptop: every correction of essay_final.md was sent to essay.md."""
+    folder = os.path.dirname(path)
+    for name in sorted(os.listdir(folder))[:200]:
+        data = anew.held(f"{folder}/{name}") if name.endswith((".md", ".txt", ".py", ".html", ".csv")) else None
+        if data and f"{folder}/{name}" != path and anew.edited(data.decode("utf-8", "replace").replace("\r\n", "\n"), given) is not None:
+            return f"It is in {name}: send the same edit for that file."
+    return None
+
+
+def parts_at(text: str, old: str, field: str = "old_str") -> str:
+    """Where a text the model means to replace stops being what is in the file. Seen on the laptop: told only that it was not there,
+    it sent the same paragraph eight times, with a sentence in it that it had taken out before."""
+    near, one = anew.nearest(text, old[:2000]) if len(text) < 60_000 else (0, "")
+    if near > 0.5 and len(one) >= 20:
+        there = one if len(one) <= 600 else one[:600] + "..."
+        return f"What is there and most like it: \"{there}\" Copy your `{field}` from that; do not send this one again."
+    low, high = 0, len(old)
+    while low < high:  # the longest beginning of it that is there
+        middle = (low + high + 1) // 2
+        low, high = (middle, high) if old[:middle] in text else (low, middle - 1)
+    if low < 20 or low == len(old):
+        return "Look at the file with `view` and copy the text exactly."
+    at = text.index(old[:low]) + low
+    return (f"Its beginning is there, up to \"{old[max(0, low - 40):low]}\". After that the file says \"{text[at:at + 60]}\" and yours says "
+            f"\"{old[low:low + 60]}\". Send a shorter `{field}`, one sentence that is there; do not send this one again.")
 
 
 def create(text, path: str, name: str, own: str, session) -> str | None:
@@ -68,7 +97,9 @@ def create(text, path: str, name: str, own: str, session) -> str | None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     write(path, text)
     count = len(text.splitlines())
-    return f"{DONE} {name} is written, {count} {'line' if count == 1 else 'lines'}. It is in the current folder.{AGAIN}"
+    # Seen on the laptop: after a `cd` in the terminal a name with a folder in it was looked for below itself, until it gave up.
+    where = f"In the terminal it is {path}" if "/" in name else "It is in the current folder."
+    return f"{DONE} {name} is written, {count} {'line' if count == 1 else 'lines'}. {where}{AGAIN}"
 
 
 def view(text: str, name: str, span) -> str:

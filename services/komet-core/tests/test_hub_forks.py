@@ -9,6 +9,7 @@ from test_hub_gateway import BROWSER, Hub, run
 from test_hub_team import TeamHub, begin, handed, quiet, texts, until
 from test_komet_cli import Bench
 
+from komet.hub.engine import in_folder
 from komet.hub.forks import COPIED, COPIED_WAS, fork_title
 from komet.hub.moves import lifted
 
@@ -75,7 +76,8 @@ def test_the_whole_conversation_is_copied_with_files_of_its_own_and_the_original
             assert hub.engine.files[folder(hub, two) + "/c.py"] == b"print(1)"
             assert set(hub.engine.conversations) == {one, two}  # the engine's passing copy is gone
             began, again = (hub.engine.conversations[each]["start"] for each in (one, two))
-            assert again["hook_config"] == began["hook_config"] and again["agent"] == began["agent"]  # the guard, the key and the tools
+            assert again["hook_config"] == began["hook_config"]
+            assert again["agent"] == in_folder(began["agent"], again["workspace"]["working_dir"])  # the guard, the key and the tools
             await client.post(f"{API}/{two}/messages", json={"text": "Go on"}, headers=BROWSER)
             sent = [body for method, path, body in hub.engine.calls if method == "POST" and path == f"/api/conversations/{two}/events"]
             assert sent[-1]["content"][0]["text"] == "Go on"  # nothing to add: talk and files are of the same moment

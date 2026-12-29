@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""check-document <file>: what a document really has, measured, so that nobody has to take KOMET's word for it.
+
+A model counts badly and believes what it wrote. This counts the words, looks at the layout, holds the citations against the
+list of sources, asks whether each web address and DOI exists, and names what looks invented. The hub runs it when KOMET
+has made a document (`--since`, with the person's words on standard input as `--asked`; komet/hub/second.py), and the agent
+runs it again after it put something right. Lines that begin with PROBLEM are what is wrong.
+
+Nothing in the document is run or changed. With the internet on, the addresses and DOIs in it are asked for, no others.
+"""
+import argparse
+import base64
+import contextlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import UTC, datetime
+
+sys.path.insert(0, "/opt/komet")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import doctext  # noqa: E402  beside this file, or in /opt/komet
+
+OFFICE = ("docx", "pdf", "pptx", "xlsx", "odt", "odp", "ods")
+PLAIN = ("md", "txt", "rst")
+NOTES = ("agents.md", "requirements.txt", "readme.md")
+LEAST = 100          # words a plain text has before it is looked at: less is a note
+MOST, LINKS, EACH, ALL = 3, 15, 6, 14  # documents, addresses, seconds for one address and for all of them
+NUMBER = r"(\d{1,3}(?:,\d{3})+|\d{2,6})"
+SOURCES = re.compile(r"\s*(references|reference list|works cited|bibliography|sources)\s*:?\s*", re.I)
+YEAR = r"(?:19|20)\d\d[a-z]?|n\.d\."
+FILL = re.compile(r"\[[^\]\n]{0,40}\b(?:your|insert|student|instructor|professor|course|name|date|institution|university|title|todo)\b"
+                  r"[^\]\n]{0,40}\](?!\()", re.I)
+MADE_UP = re.compile(r"\b(?:lorem ipsum|(?:john|jane) (?:doe|smith)|example\.(?:com|org)|student name|instructor name|your name)\b", re.I)
+PEOPLE = re.compile(r"\b(?:Professor|Prof\.|Dr\.|Instructor:?)\s+[A-Z][\w.'’-]*(?:\s+[A-Z][\w.'’-]*){0,2}|\b[A-Z]{2,4}[- ]?\d{3}[A-Z]?\b(?!-)")
+ENDS = {"abstract", "introduction", "conclusion", "conclusions", "summary", "references", "works cited"}
+GONE = re.compile(r"\b404\b|not found|page (?:isn.t|is not) available|doesn.t exist", re.I)
+
+
+def count(text):
+    return len(re.findall(r"\S*\w\S*", text))
+
+
+def number(text):
+    return int(text.replace(",", ""))
+
+
+# ---------------------------------------------------------------- what was asked for
+def wanted(asked, unit):
+    """(least, most) of a unit the person named last, either None; None when they named no number of it."""
+    unit, found = rf"[\s-]*{unit}s?\b(?!\s+(?:per|each|a|an|on each|in each)\b)", []
+    for match in re.finditer(NUMBER.replace("{2,6}", "{1,6}") + r"\s*(?:-|–|to|and)\s*" + NUMBER.replace("{2,6}", "{1,6}") + unit, asked, re.I):
+        found.append((match.start(), match.end(), (number(match[1]), number(match[2]))))
+    for match in re.finditer(NUMBER.replace("{2,6}", "{1,6}") + r"(\s*\+)?" + unit, asked, re.I):
+        if any(start <= match.start() < end for start, end, _ in found):
+            continue
+        before, size = asked[max(0, match.start() - 28):match.start()].lower(), number(match[1])
+        if re.search(r"\b(add|another|extra|cut|remove|by)\s*(?:about |around |roughly )?$", before) \
+                or re.match(r"\s+(more|longer|shorter|extra|less)", asked[match.end():]):
+            continue  # "add 200 words" says nothing of the whole
+        if re.search(r"(at most|maximum(?: of)?|max\.?|no more than|not more than|less than|under|up to|within)\s*(?:a |an )?$", before) \
+                and not re.search(r"no less than\s*$", before):
+            span = (None, size)
+        elif match[2] or re.search(r"(at least|minimum(?: of)?|min\.?|no (?:less|fewer) than|more than|over)\s*(?:a |an )?$", before):
+            span = (size, None)
+        else:
+            span = (size, size)
+        found.append((match.start(), match.end(), span))
+    return max(found)[2] if found else None
+
+
+def span_of(text):
+    low, _, high = text.partition(":")
+    return (int(low) if low else None, int(high) if high else None)
+
+
+def held_to(what, has, span, slack):
+    """The line that holds a count against what was asked for; `slack` is what is near enough, as a part of it."""
+    if span is None:
+        return f"{what}: {has:,}."
+    low, high = span
+    said = f"{low:,}" if low == high else f"{low:,} to {high:,}" if low and high else f"at least {low:,}" if low else f"at most {high:,}"
+    give = slack if low == high else 0
+    if low and has < low * (1 - give):
+        return f"PROBLEM: {what}: {has:,}, and {said} was asked for: {low - has:,} too few."
+    if high and has > high * (1 + give):
+        return f"PROBLEM: {what}: {has:,}, and {said} was asked for: {has - high:,} too many."
+    return f"{what}: {has:,}, and {said} was asked for: met."
+
+
+# ---------------------------------------------------------------- a Word document, as it is laid out
+class Word:
+    def __init__(self, path):
+        import docx
+        self.doc = docx.Document(path)
+        self.all = list(self.doc.paragraphs)
+        self.lines = [line.text.strip() for line in self.all]
+        self.breaks = [self._breaks(index) for index in range(len(self.all))]
+
+    def _breaks(self, index):
+        """Whether a new page begins with this paragraph."""
+        own = self.all[index]
+        if self.style(own, lambda form: form.page_break_before):
+            return True
+        for back in range(index - 1, -1, -1):
+            xml = self.all[back]._p.xml
+            if 'w:type="page"' in xml or "<w:sectPr" in xml:
+                return True
+            if self.lines[back]:
+                break
+        first = own._p.xml.split("<w:t>")[0].split("<w:t ")[0]
+        return 'w:type="page"' in first
+
+    @staticmethod
+    def style(paragraph, get):
+        value, style = get(paragraph.paragraph_format), paragraph.style
+        while value is None and style is not None:
+            value, style = get(style.paragraph_format), style.base_style
+        return value
+
+    def spacing(self, paragraph):
+        value = self.style(paragraph, lambda form: form.line_spacing)
+        if value is None:
+            found = self.doc.styles.element.xpath("w:docDefaults/w:pPrDefault/w:pPr/w:spacing/@w:line")
+            value = int(found[0]) / 240 if found and found[0].isdigit() else 1.0
+        return value if isinstance(value, float) else round(value.pt / 12, 2)
+
+    def font(self, paragraph):
+        """The font and size most of a paragraph is in."""
+        run = max(paragraph.runs, key=lambda one: len(one.text), default=None)
+        name, size = (run.font.name, run.font.size) if run is not None else (None, None)
+        for style in (run.style if run is not None else None, paragraph.style):
+            while style is not None and (name is None or size is None):
+                name, size, style = name or style.font.name, size or style.font.size, style.base_style
+        return name or "the default font", round(size.pt, 1) if size else None
+
+    def numbered(self):
+        for section in self.doc.sections:
+            for part in (section.header, section.first_page_header):
+                if re.search(r"(?:instrText[^>]*>|w:instr=\")\s*PAGE\b", part._element.xml):
+                    return True
+        return False
+
+
+def most(values):
+    values = list(values)
+    return max(set(values), key=values.count) if values else None
+
+
+def layout(word, start, end):
+    """What a reader would see of the layout. `start`: where the text begins, `end`: where the list of sources does."""
+    text = [line for line in word.all[start:end] if line.text.strip() and not (line.style and line.style.name.startswith(("Heading", "Title", "List")))]
+    body = [line for line in text if len(line.text.split()) > 25] or [line for line in text if len(line.text.split()) > 5]
+    fonts, spaced = most(word.font(line) for line in body), most(word.spacing(line) for line in body)
+    return body, fonts, spaced
+
+
+def apa(word, start, end, title):
+    body, fonts, spaced = layout(word, start, end)
+    entries = [line for line in word.all[end + 1:] if line.text.strip()] if end < len(word.all) else []
+    margins = [side.inches if side is not None else 0 for part in word.doc.sections
+               for side in (part.left_margin, part.right_margin, part.top_margin, part.bottom_margin)]
+    fine = {("Times New Roman", 12.0), ("Calibri", 11.0), ("Arial", 11.0), ("Georgia", 11.0), ("Lucida Sans Unicode", 10.0)}
+    tests = [("a title page of its own", title), ("a page number in the header", word.numbered()),
+             ("margins of 1 inch", all(abs(side - 1) < 0.06 for side in margins)),
+             (f"an APA font (Times New Roman 12, Calibri 11, Arial 11 or Georgia 11; it has {fonts[0]} {fonts[1] or ''})".replace(" )", ")")
+              if fonts else "an APA font", fonts in fine),
+             (f"double line spacing (it has {spaced})", spaced is not None and abs(spaced - 2) < 0.05),
+             ("the first line of each paragraph indented by half an inch",
+              bool(body) and sum((word.style(line, lambda form: form.first_line_indent) or 0) > 400_000 for line in body) >= 0.7 * len(body)),
+             ("a list headed References", bool(entries))]
+    if entries:
+        tests += [("References on a new page", word.breaks[end]),
+                  ("hanging indents in the References",
+                   sum((word.style(line, lambda form: form.first_line_indent) or 0) < 0 for line in entries) >= 0.7 * len(entries)),
+                  ("double line spacing in the References", abs(most(word.spacing(line) for line in entries) - 2) < 0.05),
+                  ("the References in alphabetical order",
+                   [line.text.strip().lower() for line in entries] == sorted(line.text.strip().lower() for line in entries))]
+    out = [f"PROBLEM: APA format: it does not have {what}." for what, good in tests if not good]
+    return out or ["APA format: what can be measured is right."]
+
+
+# ---------------------------------------------------------------- sources
+def author(entry):
+    return re.split(r"\(\s*(?:" + YEAR + ")", entry)[0]
+
+
+def fits(name, year, entry):
+    who = author(entry)
+    name = re.sub(r"\s*[\[(][A-Z][A-Za-z.&-]{1,12}[\])]?", "", name) or name  # (National Weather Service [NWS], 2024): APA's way to say the short name
+    found = re.search(YEAR, entry)
+    if not found or found[0] != year:
+        return False
+    initials = "".join(word[0] for word in re.findall(r"\b[A-Z]\w+", who))
+    first = re.split(r"\s+(?:et al|and|&)|,", name.strip())[0].strip()
+    return first.lower() in entry.lower()[:200] or first.upper().replace(".", "") == initials.upper()
+
+
+def citations(text):
+    found = []
+    for group in re.findall(rf"\(([^()]*?(?:{YEAR})[^()]*)\)", text):
+        for one in group.split(";"):
+            match = re.search(rf"([A-Z][^\d]*?),?\s+({YEAR})", one)
+            if match:
+                found.append((re.sub(r"^(?:see|as cited in|e\.g\.,?)\s+", "", match[1].strip(" ,"), flags=re.I), match[2]))
+    for match in re.finditer(rf"([A-Z][\w'’-]+)(?:,? et al\.|(?:,? (?:and|&) [A-Z][\w'’-]+))?(?:'s|’s)? \(({YEAR})", text):
+        found.append((match[1], match[2]))
+    return list(dict.fromkeys(found))
+
+
+def named_in(text, entries):
+    """MLA names a source in the text by its first word, (Seeley 45), without a year: is each of the list there?"""
+    out = [f"PROBLEM: This source is in the list and never cited: {entry[:110]}" for entry in entries
+           if (first := re.search(r"\w{3,}", re.sub(r"^\W*(?:The|A|An)\s+", "", entry))) and not re.search(rf"\b{re.escape(first[0])}\b", text, re.I)]
+    return out
+
+
+def sources(text, entries, style=None):
+    if style == "mla":
+        fine = [f"Sources: {len(entries)} in the list, and each is named in the text."] if entries else []
+        return (named_in(text, entries) or fine) + unshown(entries)
+    cited, out = citations(text), []
+    if not entries:
+        return [f"PROBLEM: It cites sources ({', '.join(f'{name}, {year}' for name, year in cited[:4])}) and has no list of them."] if cited else []
+    listed = [entry for entry in entries if re.search(YEAR, entry)]
+    for name, year in cited:
+        if not any(fits(name, year, entry) for entry in listed):
+            out.append(f"PROBLEM: ({name}, {year}) is cited, and no source in the list is that.")
+    if cited:
+        out += [f"PROBLEM: This source is in the list and never cited: {entry[:110]}" for entry in listed
+                if not any(fits(name, year, entry) for name, year in cited)]
+    elif listed:
+        out.append("PROBLEM: There is a list of sources, and the text cites none of them as (Name, year).")
+    out += unshown(entries)
+    return out or [f"Sources: {len(entries)} in the list, and list and citations agree."]
+
+
+def unshown(entries):
+    return [f"NOT SHOWN TO EXIST: this source has no web address or DOI. Find it with web_search, or take it out: {entry[:110]}"
+            for entry in entries if len(entry.split()) > 4 and not re.search(r"https?://|\b10\.\d{4,}/|\w\.(?:org|com|edu|gov|net)/", entry)]
+
+
+def fetch(url, kind="text/html,*/*"):
+    ask = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) KOMET", "Accept": kind})
+    with urllib.request.urlopen(ask, timeout=EACH) as answer:
+        return answer.read(400_000).decode("utf-8", "replace")
+
+
+def words_of(text):
+    return {word for word in re.findall(r"[a-z]{4,}", text.lower())}
+
+
+def doi(name, entry):
+    try:
+        told = json.loads(fetch("https://doi.org/api/handles/" + urllib.parse.quote(name, safe="/"), "application/json"))
+    except urllib.error.HTTPError as exc:
+        return f"PROBLEM: There is no DOI {name}. The source may be invented." if exc.code == 404 else None
+    if told.get("responseCode") != 1:
+        return f"PROBLEM: There is no DOI {name}. The source may be invented."
+    with contextlib.suppress(OSError, ValueError, KeyError, IndexError):
+        title = json.loads(fetch("https://api.crossref.org/works/" + urllib.parse.quote(name, safe=""), "application/json"))["message"]["title"][0]
+        ours = words_of(title)
+        if entry and ours and len(ours & words_of(entry)) < 0.5 * len(ours):
+            return f"PROBLEM: The DOI {name} belongs to something else: \"{title[:120]}\"."
+        return f"The DOI {name} exists: \"{title[:120]}\"."
+    return f"The DOI {name} exists."
+
+
+def link(url, entry):
+    found = re.match(r"https?://(?:dx\.)?doi\.org/(10\.\S+)", url)
+    try:
+        if found:
+            return doi(found[1], entry) or f"It could not be told whether {url} exists."
+        title = re.search(r"<title[^>]*>(.*?)</title>", fetch(url), re.I | re.S)
+        title = " ".join(title[1].split())[:120] if title else ""
+        if GONE.search(title):
+            return f"PROBLEM: {url} is not there: the site says \"{title}\"."
+        return f"{url} opens: \"{title}\"." if title else f"{url} opens."
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 410):
+            return f"PROBLEM: {url} is not there ({exc.code}). The address may be invented."
+        return f"It could not be told whether {url} exists: the site did not let KOMET in ({exc.code})."
+    except (OSError, ValueError):
+        return f"It could not be told whether {url} exists: it did not open."
+
+
+def addresses(text, more, entries):
+    found = [re.sub(r"[.,;:)\]>\"'*]+$", "", one) for one in re.findall(r"https?://[^\s<>\"]+", text)] + more
+    found += ["https://doi.org/" + one.rstrip(".,;)") for one in re.findall(r"(?<!/)\b(10\.\d{4,}/[^\s<>\"]+)", text)]
+    named = {}
+    for url in dict.fromkeys(found):
+        if url.startswith("http") and "//localhost" not in url:
+            bare = url.partition("doi.org/")[2]
+            named[url] = next((entry for entry in entries if url in entry or bare and bare in entry), "")
+    return named
+
+
+def reached(named):
+    named = dict(list(named.items())[:LINKS])
+    if not named:
+        return []
+    pool = ThreadPoolExecutor(8)
+    jobs = {pool.submit(link, url, entry): url for url, entry in named.items()}
+    wait(jobs, timeout=ALL)
+    pool.shutdown(wait=False, cancel_futures=True)
+    said = [job.result() if job.done() and not job.cancelled() else f"It could not be told whether {url} exists: it took too long."
+            for job, url in jobs.items()]
+    return [line for line in said if line]
+
+
+# ---------------------------------------------------------------- one document
+def worked_out(path):
+    """The text of a sheet with its sums done: a program that writes one leaves the formulas for Excel to work out."""
+    with contextlib.suppress(Exception), tempfile.TemporaryDirectory() as folder:
+        subprocess.run(["soffice", "--headless", "--convert-to", "xlsx", "--outdir", folder, path], timeout=25,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        return [line.strip() for line in doctext.text_of(f"{folder}/{os.listdir(folder)[0]}").splitlines()]
+    return None
+
+
+def pages_of(path, end):
+    with contextlib.suppress(Exception):
+        from pypdf import PdfReader
+        if end == "pdf":
+            return len(PdfReader(path).pages)
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", folder, path], timeout=25,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            made = [name for name in os.listdir(folder) if name.endswith(".pdf")]
+            return len(PdfReader(f"{folder}/{made[0]}").pages)
+    return None
+
+
+def invented(front, text, asked):
+    """Names and lines a person would have had to give, and what waits to be filled in."""
+    out = []
+    waiting = list(dict.fromkeys(match[0] for match in FILL.finditer(text)))
+    if waiting:
+        out.append("TO FILL IN by the person: " + ", ".join(waiting[:8]))
+    out += [f"PROBLEM: \"{one}\" is a stand-in, not a real name or address."
+            for one in dict.fromkeys(match[0] for match in MADE_UP.finditer(FILL.sub("", text)))]
+    known = asked.lower()
+    names = [match[0] for line in front for match in PEOPLE.finditer(FILL.sub("", line)) if not re.match(r"(?:APA|MLA|ISO|RFC)\b", match[0])]
+    names = [name for name in dict.fromkeys(names) if name.lower() not in known]
+    if names:
+        say = "The person did not write this" if asked else "Take care that the person gave you this"
+        out.append(f"{'PROBLEM: ' if asked else ''}{say}, and it may be invented: {'; '.join(names[:8])}.")
+    return out
+
+
+def look(path, asked, words, pages, slides, style, online, alone=True):
+    end = path.rsplit(".", 1)[-1].lower()
+    beside = path[:-4] + ".md"
+    if end == "pdf" and os.path.isfile(beside):  # made of that text: in the PDF a source is broken into lines, there it is one
+        path, end = beside, "text"
+    out, more, word, title, heads = [], [], None, False, []
+    if end in (*PLAIN, "text"):
+        with open(path, encoding="utf-8", errors="replace") as file:
+            lines = [line.strip() for line in re.sub(r"\A---\n.*?\n---\n", "", file.read(1_000_000), flags=re.S).splitlines()]
+        heads = [line.strip("#* ") for line in lines if re.match(r"#+\s", line)]
+        lines = [re.sub(r"^#+\s*|^\*\*(?=[^*]+\*\*$)|(?<=\w)\*\*$", "", line) for line in lines]
+    elif end == "docx":
+        word = Word(path)
+        lines = word.lines
+        heads = [line for one, line in zip(word.all, lines, strict=True) if line and (one.style.name or "").startswith("Heading")]
+        more = [part.target_ref for part in word.doc.part.rels.values() if part.is_external and str(part.target_ref).startswith("http")]
+    else:
+        lines = [line.strip() for line in doctext.text_of(path).splitlines()]
+        lines = [line for line in lines if not re.fullmatch(r"(?:Page|Slide) \d+", line)] if end != "pptx" else lines
+    if end in ("xlsx", "ods"):
+        lines = worked_out(path) or lines
+    whole = "\n".join(lines)
+    if end in ("xlsx", "ods"):
+        errors = re.findall(r"#(?:REF!|DIV/0!|NAME\?|VALUE!|N/A|NUM!|NULL!)", whole)
+        out.append(f"Sheets: {len(re.findall(r'^Sheet: ', whole, re.M))}, formulas: {len(re.findall(r'=[A-Z(]', whole))}.")
+        out += [f"PROBLEM: {len(errors)} cells show an error ({errors[0]})."] if errors else []
+        out += ["What the cells come to:\n  " + "\n  ".join(line for line in lines if line)[:2000]]
+        return out + invented([], whole, asked) + (reached(addresses(whole, more, [])) if online else [])
+    end_at = next((index for index in range(len(lines) - 1, -1, -1) if SOURCES.fullmatch(lines[index])), len(lines))
+    start = 0
+    if word is not None:  # a first page of a few short lines is a title page
+        turn = next((index for index in range(1, end_at) if word.breaks[index]), 0)
+        title = bool(turn) and 0 < count(" ".join(lines[:turn])) < 80
+        start = turn if title else 0
+    text = "\n".join(lines[start:end_at])
+    if word is not None:  # tables stand beside the paragraphs
+        text += "\n" + "\n".join(cell.text for table in word.doc.tables for row in table.rows for cell in row.cells)
+    entries = [line for line in lines[end_at + 1:] if line]
+    if end in ("pptx", "odp"):
+        number_of = len(re.findall(r"^Slide \d+$", whole, re.M)) or None
+        if number_of:
+            out.append(held_to("Slides", number_of, slides, 0))
+    else:
+        out.append(held_to("Words, without the title page and the list of sources", count(text), words, 0.1))
+        if (words is None or not alone) and count(text) < LEAST and end in PLAIN:
+            return []
+    if pages is not None and end not in ("pptx", "odp", "text", *PLAIN):
+        has = pages_of(path, end)
+        out += [held_to("Pages, with everything", has, pages, 0)] if has else []
+    if style == "apa":
+        out += apa(word, start, end_at, title) if word is not None else ["Whether it is in APA format can only be measured in a .docx file."]
+    elif word is not None:
+        _, fonts, spaced = layout(word, start, end_at)
+        out += [f"Layout: {fonts[0]} {fonts[1] or ''}, line spacing {spaced}."] if fonts else []
+    heads = [head for head in heads if head.lower() in ENDS or len(head.split()) > 3]  # a short one may stand in every chapter
+    out += [f"PROBLEM: The heading \"{head}\" is there {heads.count(head)} times. Keep one and take the other out, with its text."
+            for head in dict.fromkeys(heads) if heads.count(head) > 1]
+    if end != "text" and re.search(r"\$[^$\n]*(?:\\\\[a-z]|[\^_]\{?[\w-])[^$\n]*\$", whole):
+        out.append("PROBLEM: A formula stands in it as code between $ signs. Write it in plain signs, like 10⁻⁷ or λ.")
+    out += sources(text, entries, style)
+    front = lines[:start] if title else [line for line in lines[:end_at] if line][:12]
+    out += invented(front, whole, asked)
+    if title and asked:
+        out.append("On the title page: " + " | ".join(line for line in front if line)[:400])
+    named = addresses(whole, more, entries)
+    if online:
+        out += reached(named)
+    elif named:
+        out.append(f"The {len(named)} web addresses in it were not tried: the internet is off here.")
+    return [line for line in out if line]
+
+
+def fresh(since, office):
+    """The documents of the current folder that were written since a moment, newest first."""
+    after, found = datetime.fromisoformat(since.removesuffix("Z").removesuffix("+00:00")).replace(tzinfo=UTC).timestamp() - 1, []
+    for folder, folders, names in os.walk("."):
+        folders[:] = [name for name in folders if not name.startswith(".") and name not in ("node_modules", "venv", "__pycache__")]
+        for name in names:
+            path = os.path.relpath(os.path.join(folder, name))
+            end = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+            if end not in (OFFICE if office else OFFICE + PLAIN) or name.lower() in NOTES or name.startswith((".", "~$")) or os.path.islink(path):
+                continue
+            changed = os.stat(path).st_mtime
+            if changed >= after and changed <= time.time() + 60:
+                found.append((changed, path))
+    found = [path for _, path in sorted(found, reverse=True)]
+    made = [path for path in found if path.lower().endswith(OFFICE)]  # the text a document was made from is not a second one
+    return [path for path in made if not (path.lower().endswith(".pdf") and path[:-4] + ".docx" in made)] or found
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser(prog="check-document", description="Measures a document: words, layout, sources, links, invented names.")
+    parser.add_argument("files", nargs="*")
+    parser.add_argument("--words", type=span_of, help="least:most, for example 1500:1500")
+    parser.add_argument("--pages", type=span_of)
+    parser.add_argument("--slides", type=span_of)
+    parser.add_argument("--style", choices=["apa", "mla"])
+    parser.add_argument("--since", help=argparse.SUPPRESS)
+    parser.add_argument("--asked", help=argparse.SUPPRESS)
+    parser.add_argument("--office", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--offline", action="store_true", help=argparse.SUPPRESS)
+    given = parser.parse_args(arguments)
+    asked = base64.b64decode(given.asked).decode("utf-8", "replace") if given.asked else ""
+    files = given.files or (fresh(given.since, given.office)[:MOST] if given.since else [])
+    if not files and not given.since:
+        parser.error("name the file")
+    spans = {name: getattr(given, name) or (wanted(asked, name[:-1]) if asked else None) for name in ("words", "pages", "slides")}
+    style = given.style or next((one for one in ("apa", "mla") if re.search(rf"\b{one.upper()}\b", asked)), None)
+    online = not given.offline and bool(os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY"))  # there is no other way out
+    options = "".join(f" --{name} {span[0] or ''}:{span[1] or ''}" for name, span in spans.items() if span) + (f" --style {style}" if style else "")
+    for path in files:
+        try:
+            lines = look(path, asked, spans["words"], spans["pages"], spans["slides"], style, online, len(files) == 1)
+        except Exception as exc:  # noqa: BLE001  one document that cannot be read is said, and the next one looked at
+            lines = [f"PROBLEM: It could not be opened: {str(exc)[:120] if isinstance(exc, (doctext.Unreadable, OSError)) else 'it may be damaged'}."]
+        if lines:
+            again = f"\nMeasure again: check-document {shlex.quote(path)}{options}\n" if given.since else ""
+            print(f"{path}\n" + "\n".join(f"- {line}" for line in lines) + again)
+    with contextlib.suppress(BrokenPipeError):
+        sys.stdout.flush()
+    os._exit(0)  # an address that never answers is not waited for
+
+
+if __name__ == "__main__":
+    main()

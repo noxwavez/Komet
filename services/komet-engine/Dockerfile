@@ -64,6 +64,10 @@ COPY --chown=root:root --chmod=0555 services/komet-engine/web-pictures /usr/loca
 COPY --chown=root:root --chmod=0555 services/komet-engine/webtools.py /opt/komet/webtools.py
 # The tools a person adds in Settings, Tools: finds, installs and tries them, and stands between them and the agent (komet/hub/tools.py).
 COPY --chown=root:root --chmod=0555 services/komet-engine/toolbox.py /opt/komet/toolbox.py
+# `check-document <file>`: what a document really has, measured; KOMET looks at it before it is done (komet/hub/second.py).
+COPY --chown=root:root --chmod=0555 services/komet-engine/check-document /usr/local/bin/check-document
+# `make-document <text.md> <file.docx>`: a text as a laid-out Word or PDF file, in APA or MLA when asked, measured right after.
+COPY --chown=root:root --chmod=0555 services/komet-engine/make-document /usr/local/bin/make-document
 COPY services/komet-engine/requirements.txt /tmp/komet-engine-requirements.txt
 RUN pip install --no-cache-dir --root-user-action=ignore -r /tmp/komet-engine-requirements.txt \
     && pip check && rm /tmp/komet-engine-requirements.txt

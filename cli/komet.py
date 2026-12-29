@@ -37,7 +37,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
-VERSION = "1.2.2"
+VERSION = "1.3.0"
 MAX_FILE = 50 * 1024 * 1024  # the hub takes files up to this size
 DEFAULT_HUB = "http://localhost:3090"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -490,7 +490,7 @@ def step_lines(item: dict, look: Look, verbose: int) -> list[str]:
         return ["", look.dim("Task  ") + clean(text).replace("\n", "\n      ")] if item.get("task") is True else []
     if kind == "error":
         return [look.bad("✗ Error    ") + by + one_line(text, room)]
-    if item.get("check") is True:  # its own second look at a program it wrote (komet/hub/second.py): a second answer follows
+    if item.get("check") is True:  # its own second look at what it made (komet/hub/second.py): a second answer follows
         if item.get("past") is True:
             return [look.dim("● KOMET's check of its work")]
         return ["", look.accent("● " + one_line(text, look.width - 4)) + look.dim("  The answer above stands."), ""]

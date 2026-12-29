@@ -9,6 +9,7 @@ from test_hub_team import handed
 from test_komet_cli import Bench
 
 from komet.hub import moves
+from komet.hub.engine import in_folder
 from komet.hub.moves import OUT, folder_for
 
 
@@ -50,7 +51,7 @@ def test_into_a_project_the_same_conversation_goes_on_with_a_copy_of_its_files_a
             assert [(item["kind"], item.get("event")) for item in after["items"]] == [(item["kind"], item.get("event")) for item in before["items"]]
             assert folder(hub, one) == theirs and set(hub.engine.conversations) == {one}
             now = hub.engine.conversations[one]["start"]
-            assert now["agent"] == began["agent"] and now["hook_config"] == began["hook_config"]  # its tools, the key and the guard
+            assert now["agent"] == in_folder(began["agent"], theirs) and now["hook_config"] == began["hook_config"]  # its tools, the key and the guard
             assert hub.engine.files == {theirs + "/c.py": b"the project's", theirs + "/Plan the beds/c.py": b"print(1)"}
             assert hub.engine.removed == [old]
             row = next(row for row in (await client.get(API)).json()["conversations"] if row["id"] == one)

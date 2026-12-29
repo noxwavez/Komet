@@ -46,7 +46,7 @@ STARTS, CALLS, FETCHES = 60, 90, 420  # seconds: for a tool to answer first, for
 ANSWER, LARGEST, PICTURE = 12_000, 4_000_000, 10_000_000  # characters the model is given; bytes read of one answer; of one picture
 MOST, WORDS_LONG, FIELD_LONG = 60, 500, 200  # actions of one tool; characters of what an action, and a field, says of itself
 CHATS = f"{ROOT}/.chats"  # which tools a conversation has, once the person chose in it (komet/hub/engine.py `choose`)
-OURS = re.compile(r"terminal|file_editor|finish|think|task.*|browser_.*|web_search|web_pictures|invoke_skill|delegate")
+OURS = re.compile(r"terminal|file_editor|finish|think|task.*|browser_.*|web_search|web_pictures|make_document|invoke_skill|delegate")
 READS = re.compile(r"(?:^|[_\-\W])(?:get|list|search|read|fetch|find|query|resolve|ask|lookup|look|show|"
                    r"describe|view|count|convert|calculate|check|suggest)(?:$|[_\-\W])", re.I)
 CHANGES = re.compile(r"create|update|delete|remove|send|post|write|add|edit|move|merge|push|upload|pay|buy|order|book|close|"
@@ -617,13 +617,13 @@ def webtools():
 
 
 class Gate:
-    def __init__(self, folder: str, proxy: str, tools: list[str]):
-        self.folder, self.proxy, self.open = folder, proxy, {}
+    def __init__(self, folder: str, proxy: str, tools: list[str], chat: str = ""):
+        self.folder, self.proxy, self.chat, self.open = folder, proxy, chat, {}
         self.known: dict[str, tuple[str, str, str]] = {}  # the name the model uses: (tool, the action's own name, the tool's title)
         self.list: list[dict] = []
-        self.web = webtools() if proxy and "web" in tools else None  # KOMET's own: from here, so that a conversation's tools have one server
-        if self.web:
-            self.list += self.web.TOOLS
+        self.own = webtools()  # KOMET's own: from here, so that a conversation's tools have one server
+        self.web = self.own if proxy and "web" in tools else None
+        self.list += [*(self.web.TOOLS if self.web else []), self.own.PAPER]
         for tool in tools:
             try:
                 told, actions = load(tool, "tool.json"), load(tool, "offers.json")["actions"]
@@ -646,8 +646,8 @@ class Gate:
                           "annotations": {"readOnlyHint": not one["changes"]}})
 
     def call(self, name: str, given) -> tuple[str, bool]:
-        if self.web and name in [tool["name"] for tool in self.web.TOOLS]:
-            said = self.web.call(name, given, self.folder)
+        if name in [tool["name"] for tool in (*(self.web.TOOLS if self.web else []), self.own.PAPER)]:
+            said = self.own.call(name, given, self.folder, self.chat)
             return said["content"][0]["text"], said["isError"]
         if name not in self.known:
             return "There is no such tool in this conversation any more. Go on without it.", True
@@ -756,10 +756,10 @@ def chosen(tools: list[str]) -> list[str]:
 
 
 def serve(folder: str, proxy: str, *tools: str) -> int:
-    tools = chosen(list(tools))
-    gate = Gate(folder, proxy if proxy != "-" else "", list(tools))
-    if gate.web:
-        gate.web.way_out(proxy)
+    chat = tools[0] if tools and tools[0].startswith("@") else ""
+    gate = Gate(folder, proxy if proxy != "-" else "", chosen(list(tools)), chat)
+    if proxy != "-":
+        gate.own.way_out(proxy)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         for line in sys.stdin:

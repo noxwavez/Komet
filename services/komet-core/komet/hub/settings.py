@@ -4,7 +4,7 @@ The page keeps nothing in the browser, so a choice made in one window is there i
 in again. Almost every choice has a fixed list of values and the first of each list is what holds until the person
 chooses; a name or a value that is not on the lists is refused, never stored. None of these choices changes
 what KOMET may do: they are about how the page looks, what it shows of the work, how KOMET speaks to the person,
-and whether it checks a program it wrote a second time. A choice kept from an
+and whether it checks what it made a second time. A choice kept from an
 earlier KOMET that is no longer on the lists is passed over, not an error.
 
 Three are the person's own words (WORDS): what to call them, the line on the opening page, and what KOMET should know or
@@ -39,7 +39,7 @@ CHOICES: dict[str, tuple] = {
     "work": ("auto", "open", "closed"),          # the terminal and files beside the conversation
     "steps": ("folded", "open", "hidden"),       # what KOMET did before it answered, in the conversation itself
     "thoughts": (True, False),                   # what KOMET says to itself between steps
-    "recheck": (True, False),                    # KOMET checks a program it wrote a second time (komet/hub/second.py)
+    "recheck": (True, False),                    # KOMET checks what it made a second time (komet/hub/second.py)
     "dictate": (True, False),                    # the microphone in the message box, where this computer has the speech service
     "enter": ("send", "newline"),                # what the Enter key does in the message box
 }

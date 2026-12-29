@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""make-document <text.md> <file.docx or .pdf> [--style apa|mla]: a text as a laid-out document, and what it measures.
+
+A model that has to write an essay inside a Python program gets both wrong: the text comes out short, the layout is
+forgotten, and one correction means writing everything again. Here it writes the text, as Markdown, with the file editor; the
+layout is this program's, the same every time. What check-document measures in the result is printed right after it.
+
+The text may begin with lines between two `---`: title, author, institution, course, instructor, date. What the title page
+of APA needs and nobody gave stands there as [Instructor Name] and the like, for the person to fill in.
+"""
+import argparse
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+import docx
+from docx.enum.text import WD_ALIGN_PARAGRAPH as TO
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Inches, Pt, RGBColor
+
+LARGEST = 2_000_000
+SOURCES = re.compile(r"(references|reference list|works cited|bibliography|sources)\s*:?", re.I)
+FRONT = {"apa": ("author", "institution", "course", "instructor", "date"), "mla": ("author", "instructor", "course", "date")}
+STAND_IN = {"author": "[Student Name]", "institution": "[Institution Name]", "course": "[Course Number: Course Name]",
+            "instructor": "[Instructor Name]", "date": "[Due Date]"}
+NOBODY = re.compile(r"(?:student|instructor|professor|institution|university|course|your) name", re.I)
+INLINE = re.compile(r"(\$(?=[^$\n]*[\\^_])[^\s$](?:[^$\n]*[^\s$])?\$|\*\*\*.+?\*\*\*|\*\*.+?\*\*|(?<![\w*])\*[^*\n]+?\*(?![\w*])|(?<!\w)_[^_\n]+?_(?!\w)|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\))")
+MATHS = re.compile(r"\$(?=[^$\n]*[\\^_])([^\s$](?:[^$\n]*[^\s$])?)\$")
+SIGNS = {"times": "×", "cdot": "·", "approx": "≈", "propto": "∝", "leq": "≤", "le": "≤", "geq": "≥", "ge": "≥", "neq": "≠", "pm": "±", "div": "÷",
+         "sim": "~", "to": "→", "rightarrow": "→", "infty": "∞", "circ": "°", "degree": "°", "sum": "∑", "int": "∫", "partial": "∂", "ll": "≪",
+         "gg": "≫", "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "Delta": "Δ", "epsilon": "ε", "theta": "θ", "lambda": "λ", "mu": "μ",
+         "nu": "ν", "pi": "π", "rho": "ρ", "sigma": "σ", "Sigma": "Σ", "tau": "τ", "phi": "φ", "omega": "ω", "Omega": "Ω", "eta": "η"}
+
+
+def formula(code):
+    """A short formula as (words, "" or "^" or "_"): Word shows no $\\lambda^{-4}$."""
+    code = re.sub(r"\\(?:text|mathrm|mathbf|mathit)\{([^{}]*)\}", r"\1", code)
+    code = re.sub(r"\\frac\{([^{}]*)\}\{([^{}]*)\}", r"\1/\2", code)
+    code = re.sub(r"\\sqrt\{([^{}]*)\}", r"√(\1)", code)
+    code = re.sub(r"\\([A-Za-z]+) ?", lambda one: SIGNS.get(one[1], "" if one[1] in ("left", "right") else one[1]), code)
+    code = re.sub(r"\\[,;! ]", " ", code).replace("\\", "")
+    for part in re.split(r"([\^_](?:\{[^{}]*\}|[^\s{}]))", code):
+        mark = part[0] if len(part) > 1 and part[0] in "^_" else ""
+        words = (part[1:] if mark else part).replace("{", "").replace("}", "")
+        if words:
+            yield (words, "") if words == "°" else (words.replace("-", "−"), mark)
+
+
+def read(text):
+    """(what stands before the text, its blocks): ("head", level, words), ("line", words), ("item", mark, words), ("table", rows),
+    ("picture", path, words), ("break",)."""
+    front, lines = {}, text.replace("\r\n", "\n").split("\n")
+    lines = [f"[{line.strip()}]" if NOBODY.fullmatch(line.strip()) else line for line in lines]
+    if lines and lines[0].strip() == "---" and "---" in [line.strip() for line in lines[1:40]]:
+        end = [line.strip() for line in lines].index("---", 1)
+        for line in lines[1:end]:
+            name, _, value = line.partition(":")
+            if value.strip():
+                front[name.strip().lower()] = value.strip().strip("\"'")
+        lines = lines[end + 1:]
+    blocks, open_line = [], []
+
+    def close():
+        if open_line:
+            blocks.append(("line", "\n".join(open_line)))
+            open_line.clear()
+    for raw in lines:
+        line = raw.strip()
+        head, item = re.fullmatch(r"(#{1,6})\s+(.+?)\s*#*", line), re.fullmatch(r"([-*+]|\d+[.)])\s+(.+)", line)
+        picture = re.fullmatch(r"!\[([^\]]*)\]\(([^)]+)\)", line)
+        if head:
+            close()
+            blocks.append(("head", len(head[1]), head[2].strip("*")))
+        elif picture:
+            close()
+            blocks.append(("picture", picture[2], picture[1]))
+        elif item:
+            close()
+            blocks.append(("item", "number" if item[1][0].isdigit() else "dot", item[2]))
+        elif line.startswith("|") and line.endswith("|"):
+            close()
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            if all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+                continue
+            if blocks and blocks[-1][0] == "table":
+                blocks[-1][1].append(cells)
+            else:
+                blocks.append(("table", [cells]))
+        elif re.fullmatch(r"(\\newpage|\\pagebreak|<div.*page-break.*>)", line):
+            close()
+            blocks.append(("break",))
+        elif not line or re.fullmatch(r"([-*_])\1{2,}", line):
+            close()
+        elif blocks and blocks[-1][0] == "item" and raw.startswith("  ") and not open_line:
+            blocks[-1] = (*blocks[-1][:2], blocks[-1][2] + " " + line)
+        else:
+            open_line.append(line)
+    close()
+    return front, blocks
+
+
+def write(paragraph, text, bold=None, italic=None):
+    for part in INLINE.split(text):
+        if not part:
+            continue
+        if MATHS.fullmatch(part):
+            for words, mark in formula(part[1:-1]):
+                run = paragraph.add_run(words)
+                run.bold, run.italic = bold, italic
+                if mark:  # one setting in the file for both: setting the other to nothing takes it out again
+                    setattr(run.font, "superscript" if mark == "^" else "subscript", True)
+            continue
+        link = re.fullmatch(r"\[([^\]]+)\]\(([^)]+)\)", part)
+        if link:
+            part = link[1] if link[1] == link[2] or link[2] in link[1] else f"{link[1]} ({link[2]})"
+            paragraph.add_run(part)
+            continue
+        marks = next((mark for mark in ("***", "**", "*", "_", "`") if part.startswith(mark) and part.endswith(mark) and len(part) > 2 * len(mark)), "")
+        run = paragraph.add_run(part[len(marks):-len(marks)] if marks else part)
+        run.bold = True if bold or marks in ("***", "**") else None
+        run.italic = True if italic or marks in ("***", "*", "_") else None
+
+
+class Paper:
+    def __init__(self, style, front, folder):
+        self.doc, self.style, self.front, self.folder = docx.Document(), style, front, folder
+        self.strict = style in ("apa", "mla")
+        self.fresh = False  # the next paragraph begins a new page
+        name, size = ("Times New Roman", 12) if self.strict else ("Calibri", 11)
+        normal = self.doc.styles["Normal"]
+        normal.font.name, normal.font.size = name, Pt(size)
+        normal.element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), name)
+        shape = normal.paragraph_format
+        shape.line_spacing, shape.space_before, shape.space_after = (2.0, Pt(0), Pt(0)) if self.strict else (1.15, Pt(0), Pt(8))
+        for level in range(1, 7):
+            look = self.doc.styles[f"Heading {level}"]
+            look.font.name, look.font.bold, look.font.color.rgb = name, True, RGBColor(0, 0, 0)
+            fonts = look.element.get_or_add_rPr().get_or_add_rFonts()
+            for theme in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+                fonts.attrib.pop(qn("w:" + theme), None)
+            fonts.set(qn("w:hAnsi"), name)
+            look.font.size = Pt(size if self.strict else {1: 16, 2: 13}.get(level, 11))
+            look.font.italic = self.strict and level in (3, 5)
+            look.paragraph_format.space_before, look.paragraph_format.space_after = (Pt(0), Pt(0)) if self.strict else (Pt(12), Pt(4))
+            look.paragraph_format.keep_with_next = True
+            if self.style == "apa" and level == 1:
+                look.paragraph_format.alignment = TO.CENTER
+        for part in self.doc.sections:
+            part.left_margin = part.right_margin = part.top_margin = part.bottom_margin = Inches(1)
+        if self.strict:
+            top = self.doc.sections[0].header.paragraphs[0]
+            top.alignment = TO.RIGHT
+            if style == "mla":
+                top.add_run((front.get("author") or STAND_IN["author"]).split()[-1].strip("[]") + " ")
+            field = OxmlElement("w:fldSimple")
+            field.set(qn("w:instr"), "PAGE")
+            top._p.append(field)
+
+    def line(self, text="", where=None, first=None, hang=False, look=None, **marks):
+        made = self.doc.add_paragraph(style=look)
+        write(made, text, **marks)
+        shape = made.paragraph_format
+        if where is not None:
+            shape.alignment = where
+        if hang:
+            shape.left_indent, shape.first_line_indent = Inches(0.5), Inches(-0.5)
+        elif first:
+            shape.first_line_indent = Inches(first)
+        if self.fresh:
+            shape.page_break_before, self.fresh = True, False
+        return made
+
+    def begin(self, title):
+        given = [self.front.get(name) or STAND_IN[name] for name in FRONT.get(self.style, ())]
+        if self.style == "apa":
+            for _ in range(3):
+                self.line()
+            self.line(title, TO.CENTER, bold=True)
+            self.line()
+            for each in given:
+                self.line(each, TO.CENTER)
+            self.fresh = True
+        elif self.style == "mla":
+            for each in given:
+                self.line(each)
+            self.line(title, TO.CENTER)
+        else:
+            made = self.line(title, TO.LEFT, bold=True)
+            made.runs[0].font.size = Pt(20)
+            for name in ("author", "date"):
+                if self.front.get(name):
+                    self.line(self.front[name])
+
+    def body(self, title, blocks):
+        listed, named = False, False
+        first = 0.5 if self.strict else None
+        heads = [block[1] for block in blocks if block[0] == "head" and not SOURCES.fullmatch(block[2]) and block[2].lower() != "abstract"]
+        up = min(heads, default=1) - 1  # the highest heading of the text is the first level, however many # it was given
+        abstract = False
+        for block in self.sorted(blocks):
+            kind = block[0]
+            if kind == "head":
+                own = block[2].lower() == "abstract" and self.style == "apa"
+                listed = bool(SOURCES.fullmatch(block[2]))
+                if abstract or (listed and self.strict):
+                    self.fresh = True
+                if self.style == "apa" and not own and not listed and not named:
+                    named = True
+                    self.line(title, TO.CENTER, bold=True)
+                    if block[2].lower() == "introduction":  # APA: the title stands over it, and it has no heading of its own
+                        abstract = False
+                        continue
+                abstract = own
+                name = {"apa": "References", "mla": "Works Cited"}.get(self.style, block[2]) if listed else block[2]
+                level = 1 if listed or own else max(1, min(6, block[1] - up))
+                self.line(name, TO.CENTER if (listed and self.strict) else None, look=f"Heading {level}")
+                continue
+            if self.style == "apa" and not named and not abstract:
+                named = True
+                self.line(title, TO.CENTER, bold=True)
+            if listed and kind in ("line", "item"):
+                self.line(self.flowing(block[-1]), hang=True)
+            elif kind == "line":
+                self.line(self.flowing(block[1]), first=None if abstract else first)
+            elif kind == "item":
+                self.line(block[2], look="List Number" if block[1] == "number" else "List Bullet")
+            elif kind == "table":
+                self.table(block[1])
+            elif kind == "picture":
+                self.picture(block[1], block[2])
+            else:
+                self.fresh = True
+
+    def flowing(self, text):
+        """Lines that follow one another are one paragraph; the short ones of a letter's address stay lines."""
+        lines = text.split("\n")
+        ends = [" " if self.strict or len(line) > 60 else "\n" for line in lines[:-1]]
+        return "".join(line + end for line, end in zip(lines, [*ends, ""], strict=True))
+
+    def sorted(self, blocks):
+        """The list of sources at the end, also when the text was added to after it, and in alphabetical order for APA and MLA."""
+        at = next((index for index, block in enumerate(blocks) if block[0] == "head" and SOURCES.fullmatch(block[2])), None)
+        if at is None:
+            return blocks
+        end = next((index for index in range(at + 1, len(blocks)) if blocks[index][0] not in ("line", "item")), len(blocks))
+        entries = sorted(blocks[at + 1:end], key=lambda block: block[-1].strip("*_ ").lower()) if self.strict else blocks[at + 1:end]
+        return blocks[:at] + blocks[end:] + [blocks[at], *entries]
+
+    def table(self, rows):
+        wide = max(len(row) for row in rows)
+        made = self.doc.add_table(rows=0, cols=wide, style="Table Grid")
+        for index, row in enumerate(rows):
+            for cell, text in zip(made.add_row().cells, row + [""] * (wide - len(row)), strict=True):
+                write(cell.paragraphs[0], text, bold=index == 0)
+                cell.paragraphs[0].paragraph_format.line_spacing = 1.0
+        self.line()
+
+    def picture(self, path, words):
+        where = os.path.join(self.folder, path)
+        if path.startswith(("http:", "https:")) or not os.path.isfile(where):
+            raise SystemExit(f"make-document: there is no picture {path} here, so nothing was written. "
+                             "Get it with web_pictures first, or take the line out.")
+        made = self.line(where=TO.CENTER)
+        shape = made.add_run().add_picture(where)
+        most = Inches(6)
+        if shape.width > most:
+            shape.height, shape.width = int(shape.height * most / shape.width), most
+        if words:
+            self.line(words, TO.CENTER, italic=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="make-document", description="Makes a .docx or .pdf from a Markdown text, and measures it.")
+    parser.add_argument("text", help="the Markdown file")
+    parser.add_argument("to", help="the document, .docx or .pdf")
+    parser.add_argument("--style", choices=["apa", "mla"])
+    parser.add_argument("--called", help=argparse.SUPPRESS)  # the text's own name, when it is read from another
+    parser.add_argument("--asked", help=argparse.SUPPRESS)  # the person's own words (webtools.py)
+    parser.add_argument("--words", help="how many words were asked for, least:most")
+    given = parser.parse_args()
+    end = given.to.rsplit(".", 1)[-1].lower()
+    if end == "docx" and os.path.exists(given.to):
+        try:
+            ours = docx.Document(given.to).core_properties.last_modified_by == "KOMET"
+        except Exception:  # noqa: BLE001  not a Word file at all: then not one of ours
+            ours = False
+        if not ours:
+            parser.error(f"{os.path.basename(given.to)} was made or changed by somebody else, so it was not replaced. Give yours another name.")
+    if end not in ("docx", "pdf"):
+        parser.error("the document's name has to end with .docx or .pdf")
+    try:
+        with open(given.text, "rb") as file:
+            data = file.read(LARGEST)
+        front, blocks = read(data.decode())
+    except (OSError, UnicodeDecodeError) as exc:
+        parser.error(f"{given.text} could not be read: {getattr(exc, 'strerror', None) or 'it is not text'}")
+    title = front.get("title")
+    if blocks and blocks[0][:2] == ("head", 1):  # the one highest heading is the title
+        first, alone = blocks[0][2], [block[:2] for block in blocks].count(("head", 1)) == 1
+        if title is None or first.lower() == title.lower() or alone and given.style:
+            blocks.pop(0)
+            title = title or first
+    title = title or os.path.basename(given.called or given.text).rsplit(".", 1)[0].replace("_", " ").replace("-", " ").title()
+    paper = Paper(given.style, front, os.path.dirname(os.path.abspath(given.text)))
+    about = paper.doc.core_properties
+    about.title, about.author, about.last_modified_by, about.comments = title, front.get("author", ""), "KOMET", ""
+    about.identifier = "komet:" + hashlib.sha256(data).hexdigest()  # by it anew.py knows the text beside it for KOMET's own
+    if given.style or not any(block[0] == "line" and re.match(r"(Dear|To whom it may concern)\b", block[1]) for block in blocks):  # a letter has none
+        paper.begin(title)
+    paper.body(title, blocks)
+    with tempfile.TemporaryDirectory() as folder:
+        laid = given.to if end == "docx" else f"{folder}/a.docx"  # measured as a Word file: a PDF does not say what is a paragraph
+        paper.doc.save(laid)
+        if end == "pdf":
+            subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", folder, laid], timeout=90, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with open(f"{folder}/a.pdf", "rb") as made, open(given.to, "wb") as file:
+                file.write(made.read())
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "check-document")
+        options = (["--words", given.words] if given.words else []) + (["--style", given.style] if given.style else [])
+        options += ["--asked", given.asked] if given.asked else []
+        told = subprocess.run([sys.executable, here, laid, *options], capture_output=True, text=True)
+        print(f"{given.to} is written. What was measured in it:\n{told.stdout.replace(laid, given.to)}", end="")
+        return told.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

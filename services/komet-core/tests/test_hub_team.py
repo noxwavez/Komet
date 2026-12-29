@@ -288,7 +288,7 @@ def test_the_engines_own_task_tool_and_agent_definitions_are_never_sent():
         for banned in ("task_tool_set", "agent_definitions", "TaskToolSet", "delegate", '"name": "task"'):
             assert banned not in whole, banned
         assert set(spec) - {"mcp_config"} == {"kind", "llm", "tools", "persona", "condenser"} and spec["kind"] == "Agent"
-        assert spec.get("mcp_config", web_tools()) == web_tools()  # KOMET's own web tools and no others
+        assert spec["mcp_config"] in (web_tools(), web_tools(internet=False))  # KOMET's own tools and no others
 
 
 def test_komet_is_told_of_its_specialists_only_when_they_are_on_and_a_specialist_is_told_it_has_none():

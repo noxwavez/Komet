@@ -26,7 +26,7 @@ def test_it_speaks_the_protocol_and_survives_what_is_no_request(tmp_path):
     done = subprocess.run([sys.executable, str(FILE), str(tmp_path), "http://127.0.0.1:9"], input=lines, capture_output=True, text=True, timeout=60)
     said = {one["id"]: one for one in map(json.loads, done.stdout.splitlines())}
     assert done.returncode == 0 and list(said) == [1, 2, 3, 4, 5]
-    assert [one["name"] for one in said[2]["result"]["tools"]] == ["web_search", "web_pictures"]
+    assert [one["name"] for one in said[2]["result"]["tools"]] == ["web_search", "web_pictures", "make_document"]
     assert said[3]["error"]["code"] == -32601 and said[4]["error"]["code"] == -32602 and said[5]["result"]["isError"] is True
 
 
@@ -65,7 +65,7 @@ def test_only_an_agent_with_the_internet_has_them_each_in_its_own_folder():
     assert in_folder(online, "/workspace/a/b")["mcp_config"]["web"]["args"][1] == "/workspace/a/b"
     assert online["mcp_config"] == web_tools()  # the one all conversations are made from is left as it was
     for without in (made(), made(internet=True, without=("internet",))):
-        assert "mcp_config" not in without and in_folder(without, "/workspace/a") == without
+        assert in_folder(without, "/workspace/a")["mcp_config"]["web"]["args"][1:] == ["/workspace/a", "-"]  # documents, and no way out
 
 
 def test_the_page_says_what_was_looked_for():

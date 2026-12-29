@@ -73,7 +73,7 @@ def test_a_conversation_is_given_what_was_chosen_and_goes_on_whatever_a_tool_doe
     box.check("mine")
     gate = box.Gate(str(chat), "", ["mine", "gone"])
     try:
-        assert [one["name"] for one in gate.answer({"id": 1, "method": "tools/list"})["result"]["tools"]] == ["read_it", "mine_terminal", "hang",
+        assert [one["name"] for one in gate.answer({"id": 1, "method": "tools/list"})["result"]["tools"]][1:] == ["read_it", "mine_terminal", "hang",
                                                                                                               "die", "look"]
         text, failed = gate.call("look", {"a": 1})
         said = json.loads(text.split("\n")[0])
@@ -149,7 +149,7 @@ def test_a_key_stays_at_its_address_and_only_https_is_used(tool):
     assert made.address == "https://a.example.org/..%2Fx%3Fy" and made.headers["Authorization"] == "Bearer abc" and "Other" not in made.headers
     with pytest.raises(box.Failed, match="another address"):
         box._Stay().redirect_request(box.urllib.request.Request("https://a.example.org/x"), None, 302, "", {}, "https://b.example.org/x")
-    assert box.Gate(str(chat), "", ["mine"]).list == []  # without the internet a service is not offered
+    assert len(box.Gate(str(chat), "", ["mine"]).list) == 1  # without the internet a service is not offered
 
 
 def test_the_program_speaks_to_the_engine_and_answers_the_hub_in_one_line(tool, tmp_path):
@@ -161,7 +161,7 @@ def test_the_program_speaks_to_the_engine_and_answers_the_hub_in_one_line(tool, 
     done = subprocess.run([sys.executable, str(FILE), "serve", str(chat), "-", "gone"], input=lines, capture_output=True, text=True, env=around,
                           timeout=60)
     said = [json.loads(line) for line in done.stdout.splitlines()]
-    assert done.returncode == 0 and [one["id"] for one in said] == [1, 2, 3] and said[1]["result"]["tools"] == [] and said[2]["error"]
+    assert done.returncode == 0 and [one["id"] for one in said] == [1, 2, 3] and len(said[1]["result"]["tools"]) == 1 and said[2]["error"]
     for words, why in ((["search", "weather"], "internet is off"), (["install", "../x"], "no tool"), (["check", "gone"], "not on this computer")):
         done = subprocess.run([sys.executable, str(FILE), *words], capture_output=True, text=True, env=around, timeout=60)
         told = json.loads(done.stdout)
@@ -170,12 +170,12 @@ def test_the_program_speaks_to_the_engine_and_answers_the_hub_in_one_line(tool, 
 
 def test_komets_own_web_tools_come_from_the_same_server(monkeypatch, tmp_path):
     gate = box.Gate(str(tmp_path), "http://proxy:3128", ["web"])
-    assert [one["name"] for one in gate.list] == ["web_search", "web_pictures"]
-    monkeypatch.setattr(gate.web, "call", lambda name, given, folder: {
+    assert [one["name"] for one in gate.list] == ["web_search", "web_pictures", "make_document"]
+    monkeypatch.setattr(gate.web, "call", lambda name, given, folder, chat: {
         "content": [{"type": "text", "text": f"{name} {given} {folder}"}], "isError": False})
     said = gate.answer({"id": 1, "method": "tools/call", "params": {"name": "web_search", "arguments": {"query": "x"}}})["result"]
     assert said == {"content": [{"type": "text", "text": f"web_search {{'query': 'x'}} {tmp_path}"}], "isError": False}
-    assert box.Gate(str(tmp_path), "", []).list == []
+    assert [one["name"] for one in box.Gate(str(tmp_path), "", []).list] == ["make_document"]  # needs no internet and no choice
 
 
 def test_what_was_chosen_in_a_conversation_counts_over_what_it_began_with(monkeypatch, tmp_path):

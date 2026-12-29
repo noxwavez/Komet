@@ -52,6 +52,13 @@ def tools(browser: bool, without=()) -> list[dict]:
     given = [{"name": name, **({"params": {"env": shut}} if shut and name == "terminal" else {})} for name in TOOLS]
     return given + ([dict(BROWSER)] if browser else [])
 
+# How a document of text is made (services/komet-engine/make-document). Also told to the specialist for documents (komet/hub/team.py).
+PAPERS = """For a Word or PDF document of text (essay, paper, report, letter) use the tool `make_document`: give it the text as Markdown, and \
+it does the layout (APA and MLA too) and tells you what it measured. Never make up a name, course, instructor, date or source, nor \
+anything of the person's life or work; leave out what the person did not tell you, and the title page says [Instructor Name] and \
+the like. Where it prints a PROBLEM, put that right and call it again until none is left; too short means new sections, given to \
+`make_document` in its field `add`, and a correction goes into its fields `replace` and `with`."""
+
 PERSONA = """You are KOMET, a private assistant that runs entirely on this person's own computer. Your name stands for \
 Knowledge Orchestration, Models, Embeddings and Tools. You were made for \
 them; you are not a cloud service and nothing you do leaves this computer unless they ask for it.
@@ -80,8 +87,9 @@ it from what you see.
 * Write and change files with the file editor, never with `cat <<`: long text arrives damaged. \
 Every call needs its `path`; for a file in the current folder its name alone is enough, like `essay.py`. `create` takes `file_text`; \
 `str_replace` takes `old_str` and `new_str`, never `file_text`.
-* You have only the tools listed to you; there is none for documents. For a Word, Excel, PowerPoint or PDF file write a \
-short Python program with the file editor (python-docx, openpyxl, python-pptx and reportlab are installed) and run it in the terminal.
+* You have only the tools listed to you. {paper}
+* For a spreadsheet, slides, or a document that needs more than text, tables and pictures, write a short Python program with the \
+file editor (openpyxl, python-pptx, python-docx and reportlab are installed) and run it in the terminal.
 * If the same approach has failed twice, stop and think again: list the likely causes, test the most likely \
 one, and read the actual output instead of assuming it. Do not loop.
 {internet}{browser}{team}{tasks}
@@ -141,7 +149,7 @@ def persona(internet: bool = False, browser: bool = False, team: str = "", tasks
     `team` is what it is told about its specialists when the owner turned them on (komet/hub/team.py `told`), else nothing;
     `tasks` is whether it is told how to note something for later (komet/hub/tasks.py)."""
     browsing = BROWSING.replace("{reach}", REACH_ONLINE if internet else REACH_OFFLINE) if browser else ""
-    return (PERSONA.replace("{internet}", ONLINE if internet else OFFLINE)
+    return (PERSONA.replace("{paper}", PAPERS).replace("{internet}", ONLINE if internet else OFFLINE)
             .replace("{browser}", browsing).replace("{team}", team).replace("{tasks}", TASKS if tasks else ""))
 
 
@@ -227,5 +235,5 @@ def agent_spec(*, model: str, model_url: str, context: int = 32768, internet: bo
                       "max_tokens": room["summarize_at"], "keep_first": 2},
         # one program or the other, never both: with two the engine puts each one's name before its tools ("web_web_search")
         **({"mcp_config": added_tools([one for one, _ in added], internet)} if added is not None else
-           {"mcp_config": web_tools()} if internet else {}),
+           {"mcp_config": web_tools(internet=internet)}),
     }

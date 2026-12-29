@@ -206,3 +206,16 @@ def test_a_browser_the_person_turned_off_stays_shut_in_that_conversation(monkeyp
     assert guard.decide(step) == guard.NO_BROWSER
     (tmp_path / "0a1b2c3d.json").write_text('{"tools": ["web", "browser"]}')
     assert guard.decide(step) is None
+
+
+def test_a_whole_word_document_typed_into_the_terminal_is_sent_to_make_document():
+    def says(command):
+        return guard.decide({"tool_name": "terminal", "working_dir": "/workspace/a/b", "tool_input": {"command": command}})
+    assert says("python3 << 'EOF'\nfrom docx import Document\n" + "x = 1\n" * 400 + "EOF") == guard.TYPED
+    assert says("python3 << 'EOF'\nfrom docx import Document\nprint(len(Document('a.docx').paragraphs))\nEOF") is None
+    assert says("python3 << 'EOF'\n" + "x = 1\n" * 400 + "EOF") is None
+
+
+def test_a_word_file_is_not_edited_as_text():
+    step = {"tool_name": "file_editor", "working_dir": OWN, "tool_input": {"command": "str_replace", "path": "a.docx", "old_str": "x", "new_str": "y"}}
+    assert guard.decide(step) == guard.NO_EDIT

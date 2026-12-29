@@ -60,8 +60,8 @@ from .paths import said, shown
 from .place import folder_name
 from .release import routes as release_routes
 from .removal import routes as removal_routes
+from .second import ASKED, Second, Work, look_of
 from .second import NOTE as CHECKING
-from .second import Second, Work, look_of
 from .second import ended_note as look_note
 from .settings import CHOICES, WORDS, SettingsRefused, SettingsStore, wishes
 from .store import TITLE, ConversationRefused, ConversationStore, ProjectRefused
@@ -212,6 +212,7 @@ class _Events:
         self.cuts = cuts  # answers that Stop cut off, by the engine's mark of the stop: the hub's own record (komet/hub/halt.py)
         self.looks = looks  # KOMET's own requests to check its work: the hub's own record of their ids (komet/hub/second.py)
         self.work = Work(folder)  # what was done for the person's last message
+        self.unsaid: str | None = None  # a check that is over as soon as this turn is: what is still wrong then is measured and said
         self.watched: str | None = None  # the message whose turn is to be checked when it ends
         self.waits = float("-inf")  # when a client last said that a message of the person waits for KOMET to be done
         self.sent = 0  # messages that went into it: a look at the engine from before the last one says nothing about it
@@ -281,7 +282,7 @@ class _Events:
                 if event.get("kind") == "ConversationStateUpdateEvent" and event.get("key") == "execution_status" and event.get("value") not in RUNNING:
                     self.work.rested = True
                 if event.get("kind") == "MessageEvent" and event.get("source") == "user" and key not in reports and not event.get("sender"):
-                    self.work.request(key in asked)
+                    self.work.request(key in asked, at if isinstance(at, str) else "")
                 if key in asked:  # KOMET's own request to itself: the page is told that it checks its work, and none of these words
                     self.open = self.past is None
                     self._add([{"kind": "note", "at": at if isinstance(at, str) and len(at) <= 40 else "", "text": CHECKING, "check": True}])
@@ -323,6 +324,8 @@ class _Events:
             for look in unsent:
                 await asyncio.to_thread(self.hand[0].note_look, conversation, look["id"], self.latest)
                 self._add([self._unsent(look)])
+            last = next((look for look in reversed(asked.values()) if look["state"] == "sent"), None)
+            self.unsaid = last["id"] if last and self.work.looking and last["said"] == "" else None
             self.at_work = next(((row["child"], row["who"]) for row in rows if row["state"] in ("starting", "running", "stopping")), None)
 
     @staticmethod
@@ -786,7 +789,7 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
         report on its way, or one asked for that the follower is about to start. `rows` are the conversation's hand-offs."""
         held = events_of(account, conversation)
         # it is about to check its work: the page and the terminal are not told that KOMET is done in between
-        ahead = held.watched is not None and held.watched == held.turn and held.work.earned() and not held.halted
+        ahead = (held.watched is not None and held.watched == held.turn and held.work.earned() or held.unsaid is not None) and not held.halted
         return any(row["state"] in (*helpers.AT_WORK, "asked") for row in rows) or ((held.open or ahead) and conversation in followers)
 
     def follow_turn(account: Account, conversation: str, *, begun: bool = False) -> asyncio.Task:
@@ -846,7 +849,17 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
         """The account's own switch, as it is at the end of the turn. A hub that keeps no settings checks nothing by itself."""
         return settings is not None and (await asyncio.to_thread(settings.get, account))["recheck"]
 
-    second = Second(conversations, engine, wanted=checks, ready=lambda conversation: make_way())
+    async def measured(conversation: str, held: _Events, office: bool) -> str:
+        """The documents KOMET made since the person wrote, measured in the engine against what the person asked for."""
+        said = "\n".join(item["text"] for item in held.items if item["kind"] == "user")[-ASKED:]
+        given = await asyncio.to_thread(conversations.given, conversation)
+        try:
+            return await engine.measure(held.folder, held.work.began, said, office=office,
+                                        online=internet and "internet" not in (given["without"] if given else ()))
+        except EngineError:
+            return ""
+
+    second = Second(conversations, engine, wanted=checks, ready=lambda conversation: make_way(), measured=measured)
 
     async def news_of(account: Account, conversation: str, text: str) -> tuple[str, dict | None]:
         """What the next message has to bring along: the project's words when they are not the ones this conversation was

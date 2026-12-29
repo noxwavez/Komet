@@ -9,6 +9,7 @@ what the agent is told. Refused:
   conversation's own folder (reading, writing, deleting, or going there);
 * a file edit that names no full path, which the editor would refuse anyway: the refusal says the path to use;
 * deleting folders outside this conversation's folder and the temporary folders;
+* a whole Word document typed into the terminal, where long text arrives damaged: make-document is there for it;
 * working as the administrator (sudo, su, doas, pkexec);
 * writing to a disk device (dd of=/dev/..., mkfs);
 * writing a file with `create` over one this conversation did not make, or that somebody changed since; its own is set
@@ -54,13 +55,18 @@ OTHER = "KOMET keeps each conversation to its own folder: that path belongs to a
 KEPT = "KOMET's added tools and their keys are not for the terminal. Call the tool itself, or go on without it."
 FULL = "The file editor needs the full path."
 USE = "For a file in the current folder give exactly this path: {path}"
+NO_EDIT = ("Not run: a Word or PDF file is not text. To correct one that make_document made, call the tool make_document with `file`, `replace` "
+           "(a sentence that is there, copied exactly) and `with` (what stands there instead).")
 NO_OLD = ("This edit says no `old_str`, the text to replace, so nothing was changed. Give `old_str` and `new_str`, "
-          "or write the whole file anew with `create`.")
+          "or write the whole file anew with `create`. To add lines, use `insert` with `insert_line`, the line they go after.")
 NO_NEW = ("This edit says no `new_str`, so nothing was changed. The text that comes in belongs in `new_str`; `file_text` is for "
           "`create` only. Send the edit again with `old_str` and `new_str`.")
 DELETE = "KOMET does not delete folders outside this conversation's folder. Name a path inside the current folder."
 UNCLEAR = "KOMET could not tell what that delete would remove. Write the folder's path out, inside the current folder."
 ROOTLESS = "KOMET does not work as the administrator here. Do it without sudo, or say what is missing."
+TYPED = ("A long document typed into the terminal arrives damaged, so nothing was run. Call the tool `make_document` with the text as Markdown: "
+         "it does the layout, APA and MLA too, and measures the result.")
+LONG = 1500  # characters of a command that makes a Word document: more is the document's text
 DISK = "KOMET does not write to disk devices."
 WITHOUT = "The person set this project to do without {what}. Go on without, and say what was missing."
 
@@ -253,17 +259,27 @@ def decide(step: dict, without=()) -> str | None:
     given = given if isinstance(given, dict) else {}
     home = os.environ.get("HOME") or "/home/openhands"
     if tool == "terminal" and isinstance(given.get("command"), str):
+        if len(given["command"]) > LONG and re.search(r"^\s*(?:from|import)\s+docx\b", given["command"], re.M):
+            return TYPED  # seen on the laptop: a whole essay in `python3 <<EOF`, garbled, and written anew four times
         return check_command(given["command"], own, home) or lacking(given["command"], without)
     if tool == "file_editor":
         reason = check_file(given.get("path"), own, home)
         here = reason is None or reason.startswith(FULL)  # a file of this conversation's, by its full or its short name
+        if given.get("command") == "str_replace" and not given.get("old_str") and here and given.get("file_text") and given.get("new_str") is not None:
+            # Seen on the laptop, thirty times in a row: the text to replace in `file_text`. What is meant is plain, so it is done.
+            meant = {**given, "old_str": given["file_text"], "path": posixpath.relpath(posixpath.join(own, given["path"]), own)}
+            return by_short_name(meant, own, step.get("session_id")) or NO_OLD
         if given.get("command") == "str_replace" and not given.get("old_str") and here:
             return NO_OLD  # the editor says so too, but not what else to do: seen on the laptop, the model then repeats it
         misplaced = given.get("new_str") is None and given.get("file_text") is not None  # the engine sends a field left out as null
         if given.get("command") == "str_replace" and misplaced and here:
             return NO_NEW  # seen on the laptop: the new text in `file_text`, again and again
+        if given.get("command") in ("str_replace", "insert") and here and re.search(r"\.(docx|pdf)$", given["path"], re.I):
+            return NO_EDIT
         if given.get("command") == "create" and here:
             no_folder_there(given.get("path"), own)
+            if re.search(r"\.(docx|pdf|xlsx|pptx|odt|ods|odp)$", given["path"], re.I):
+                return not_as_text(given, own, step.get("session_id"))
         if reason and reason.startswith(FULL):
             return by_short_name(given, own, step.get("session_id")) or reason
         return reason or (written_anew(given, own, step.get("session_id")) if given.get("command") == "create" else None)
@@ -333,6 +349,19 @@ def no_folder_there(path, own: str) -> None:
     if real != own and inside(real, own) and "." in posixpath.basename(real)[1:] and os.path.realpath(real) == real:
         with contextlib.suppress(OSError):  # not a folder, or not empty: it stays
             os.rmdir(real)
+
+
+def not_as_text(given: dict, own: str, session) -> str:
+    """Seen on the laptop: an essay typed into essay.docx with the file editor, which Word cannot open. The text is kept, as
+    the .md file that make_document makes the document from."""
+    name = posixpath.relpath(posixpath.join(own, given["path"]), own)
+    if not name.lower().endswith((".docx", ".pdf")):
+        return f"Not written: {name} would be plain text, which no office program opens. Write a Python program that makes it, and run it."
+    text = posixpath.splitext(name)[0] + ".md"
+    if not os.path.lexists(posixpath.join(own, text)) and str(by_short_name({**given, "path": text}, own, session)).startswith("KOMET did"):
+        return (f'{name} cannot be typed as text. Your text is kept in {text}. '
+                f'Now call the tool make_document with {{"file": "{name}"}}: it makes {name} from it.')
+    return f"Not written: {name} cannot be typed as text. Give the text to the tool make_document, with `file` {name} and the text in `text`."
 
 
 def by_short_name(given: dict, own: str, session) -> str | None:

@@ -8,6 +8,7 @@ it is not known whether the engine took a request, the caller is told so.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import logging
@@ -28,6 +29,8 @@ MAX_FILES, MAX_PATH = 500, 400
 RECORDS = 400  # commands of komet-core's own the engine keeps a record of before the records are cleared (two small files each)
 TOOLBOX, TOOLS_FOLDER = "python3 /opt/komet/toolbox.py", "/workspace/.komet-tools"
 READER = "python3 /opt/komet/doctext.py"  # in the engine's image (services/komet-engine/Dockerfile)
+MEASURED = 6000  # characters of what was measured that KOMET is given
+MEASURE = "check-document"  # also in the image, and the agent's to use: what a document really has
 PAGER = "python3 /opt/komet/docpages.py"  # the same for its layout: the document's first pages as pictures in a folder
 PAGES_FOLDER = "/tmp/komet-pages"  # noqa: S108  in the engine's container, outside every conversation's folder
 MAX_WORDS, MAX_SAVED = 500_000, 64 * 1024 * 1024  # bytes of what drawn pages say; of a document's whole PDF
@@ -78,8 +81,8 @@ HELD = re.compile(r"/api/conversations/[0-9a-f-]{36}(?=/|$)")  # the conversatio
 WEB, PROXY = "web", "http://komet-egress:3128"
 
 
-def web_tools(folder: str = "/workspace") -> dict:
-    return {WEB: {"command": "python3", "args": ["/opt/komet/webtools.py", folder, PROXY]}}
+def web_tools(folder: str = "/workspace", internet: bool = True) -> dict:
+    return {WEB: {"command": "python3", "args": ["/opt/komet/webtools.py", folder, PROXY if internet else "-"]}}
 
 
 ADDED = "tools"  # what the person added in Settings, Tools (komet/hub/tools.py), behind one small program of KOMET's
@@ -100,7 +103,7 @@ def in_folder(agent: dict, folder: str, conversation: str = "") -> dict:
         return agent
     given = dict(given)
     if WEB in given:
-        given |= web_tools(folder)
+        given |= web_tools(folder, (given[WEB].get("args") or [""])[-1] != "-")
     words = (given.get(ADDED) or {}).get("args")
     if isinstance(words, list) and len(words) > 4:
         given |= added_tools(words[5:], words[3] == PROXY, folder, conversation)
@@ -550,6 +553,16 @@ class Engine:
         by komet-core: 0 with the text, 3 with one line saying why not, anything else when the engine has no reader."""
         real = await self._inside(folder, path)
         return await self._bash(READER + " " + shlex.quote(real), folder)
+
+    async def measure(self, folder: str, since: str, asked: str, *, office: bool, online: bool) -> str:
+        """The documents of the folder that were written since a moment (as the engine writes it), measured against the
+        person's words (services/komet-engine/check-document). "" when there are none, or the engine has no such program."""
+        if not re.fullmatch(r"\d{4}-\d\d-\d\dT[\d:.]{5,15}(?:Z|\+00:00)?", since):
+            return ""
+        words = base64.b64encode(asked.encode("utf-8", "replace")).decode()
+        code, out = await self._bash(f"{MEASURE} --since {since} --asked {words}{' --office' if office else ''}{'' if online else ' --offline'}",
+                                     folder, 60)
+        return out.strip()[:MEASURED] if code == 0 else ""
 
     async def document_pages(self, folder: str, path: str, have: str | None = None, words: bool = False) -> tuple[int, str, list[bytes], str]:
         """A document of the folder as its first pages: (the exit code of the engine's program, what it printed, the pages

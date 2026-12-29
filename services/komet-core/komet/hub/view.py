@@ -182,7 +182,8 @@ def with_cut(items: list[dict], event: dict, text: str | None) -> list[dict]:
     return [_item(event, "assistant", _clip(text, TEXT), cut=True), _item(event, "note", UNFINISHED)]
 
 
-WEB_LINES = {"web_search": "web search: ", "web_pictures": "web pictures: "}  # KOMET's own web tools (services/komet-engine/webtools.py)
+# KOMET's own tools (services/komet-engine/webtools.py)
+WEB_LINES = {"web_search": "web search: ", "web_pictures": "web pictures: ", "make_document": "document: "}
 
 
 def view(event) -> list[dict]:
@@ -226,7 +227,7 @@ def view(event) -> list[dict]:
             out.append(_item(event, "tool", _browser_line(tool, action), browser=True, **_step(event)))
         elif tool in WEB_LINES:
             given = action.get("data") if isinstance(action.get("data"), dict) else {}
-            words = next((value for value in given.values() if isinstance(value, str)), "")
+            words = next((value for value in (given.get("file"), *given.values()) if isinstance(value, str)), "")
             out.append(_item(event, "tool", _clip(WEB_LINES[tool] + " ".join(words.split()), LINE), **_step(event)))
         else:
             given = action.get("data") if isinstance(action.get("data"), dict) else {}  # a tool the person added (komet/hub/tools.py)

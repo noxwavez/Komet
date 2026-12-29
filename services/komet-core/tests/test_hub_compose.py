@@ -175,7 +175,11 @@ def test_the_engine_image_only_adds_workspace_tools_and_runs_as_the_engines_own_
     assert lines.index(giver) == lines.index(painter) + 1
     boxer = "COPY --chown=root:root --chmod=0555 services/komet-engine/toolbox.py /opt/komet/toolbox.py"  # what the person adds
     assert lines.index(boxer) == lines.index(giver) + 1
-    lines = [ln for ln in lines if ln not in office and ln not in (pager, sniffer, copier, renewer, short, searcher, painter, giver, boxer, *names)]
+    ruler = searcher.replace("web-search", "check-document")  # what measures a document KOMET made
+    maker = searcher.replace("web-search", "make-document")  # and what lays one out
+    assert [lines.index(ruler), lines.index(maker)] == [lines.index(boxer) + 1, lines.index(boxer) + 2]
+    lines = [ln for ln in lines if ln not in office
+             and ln not in (pager, sniffer, copier, renewer, short, searcher, painter, giver, boxer, ruler, maker, *names)]
     # And one more since KOMET has specialists: the `handoff` program the agent runs to ask for one (it only answers).
     # And two more since KOMET has tasks: the `task-add` program the agent runs to ask for one, and the hub's own
     # reader of "<when>" (komet/hub/when.py, the same file in both images). Together they moved the pip lines down by three.

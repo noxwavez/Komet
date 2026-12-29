@@ -19,6 +19,8 @@ agent, or, when the engine was stopped just then, by the next step of any conver
 from __future__ import annotations
 
 import contextlib
+import difflib
+import hashlib
 import json
 import os
 import re
@@ -26,6 +28,7 @@ import stat
 import sys
 import time
 import uuid
+import zipfile
 
 RECORDS = "/workspace/conversations"  # the engine's records, one folder a conversation
 ASIDE = "/workspace/.komet-aside"     # on the disk the folders are on, so that a file is moved whole or not at all
@@ -60,12 +63,41 @@ def read(record: str, name: str, about: bytes = b"") -> dict:
     return found if isinstance(found, dict) else {}
 
 
+def nearest(text: str, old: str) -> tuple[float, str]:
+    """(how like it is, from 0 to 1; the sentence, paragraph or section of a text that is most like `old`). The model quotes a
+    paragraph as it once wrote it, and may have changed it since."""
+    old, best = old.strip(), (0.0, "")
+    parts = re.findall(r"[^\n]+(?:\n(?!\s*\n)[^\n]+)*", text) + re.findall(r"^#+ .*\n(?:(?!#).*\n?)+", text, re.M)
+    for one in dict.fromkeys([*parts, *(part for line in text.split("\n") for part in re.split(r"(?<=[.!?]) +", line))]):
+        one = one.strip("\n")
+        if 0.5 * len(old) < len(one) < 2 * len(old):
+            alike = difflib.SequenceMatcher(None, one, old, autojunk=False)
+            if alike.quick_ratio() > best[0]:
+                best = max(best, (alike.ratio(), one))
+    return best
+
+
 def edited(text: str, given: dict) -> str | None:
     """`text` after a `str_replace` or an `insert`, or None when the edit does not fit it (shortname.py)."""
     new = given.get("new_str")
     if given.get("command") == "str_replace":
-        old = given.get("old_str")
-        return text.replace(old, new) if old and text.count(old) == 1 else None
+        old = given.get("old_str") or given.get("file_text")  # where the model puts it at times (guard.py)
+        if not old or text.count(old) == 1:
+            return text.replace(old, new) if old else None
+        if text.count(old) > 1:
+            # Seen on the laptop: nine times in a row a sentence of an essay that was there twice. In a text both are changed, and
+            # of a passage that is to go the last one goes; in a program it stays for the model to say which.
+            if not str(given.get("path")).endswith(".md") or len(old.strip()) < 20:
+                return None
+            at = text.rindex(old)
+            return text.replace(old, new) if new.strip() else text[:at] + new + text[at + len(old):]
+        # Seen on the laptop: a whole essay sent twice more because of one empty line. Empty lines may differ, nothing else.
+        parts = [re.escape(part) for part in re.split(r"\n(?:[ \t]*\n)*", old.strip("\n"))]
+        found = list(re.finditer(r"\n(?:[ \t]*\n)*".join(parts), text)) if len(old.strip()) >= 20 and len(parts) > 1 else []
+        if len(found) == 1:
+            return text[:found[0].start()] + new.strip("\n") + text[found[0].end():]
+        near, one = nearest(text, old) if str(given.get("path")).endswith(".md") and len(old) >= 60 else (0, "")
+        return text.replace(one, new.strip("\n")) if near >= 0.85 and text.count(one) == 1 else None
     lines, at = text.splitlines(keepends=True), given.get("insert_line")
     if type(at) is not int or not 0 <= at <= len(lines):
         return None
@@ -80,7 +112,8 @@ def left_by_us(record: str, names: list[str], path: str, own: str) -> tuple[bool
     for name in names:
         event = read(record, name, b'"file_editor"')
         action = event.get("action")
-        if event.get("kind") == "ActionEvent" and isinstance(action, dict) and not str(action.get("path") or "/").startswith("/"):
+        if event.get("kind") == "ActionEvent" and isinstance(action, dict) and (not str(action.get("path") or "/").startswith("/")
+                                                                                or action.get("file_text") and action.get("new_str") is not None):
             short[event.get("tool_call_id")] = action
         done = short.pop(event.get("tool_call_id"), None) if event.get("kind") == "UserRejectObservation" else None
         if done and str(event.get("rejection_reason")).startswith(DONE) and os.path.normpath(os.path.join(own, done["path"])) == path:
@@ -135,9 +168,20 @@ def same(data: bytes | None, text: str | None) -> bool:
         return False
 
 
+def beside_ours(path: str) -> bool:
+    """Whether this is the text make-document (beside this file) left beside a Word file it made of it, unchanged since."""
+    if not path.endswith(".md"):
+        return False
+    with contextlib.suppress(OSError, KeyError, zipfile.BadZipFile), zipfile.ZipFile(path[:-3] + ".docx") as made:
+        return b"komet:" + hashlib.sha256(held(path) or b"").hexdigest().encode() in made.read("docProps/core.xml")
+    return False
+
+
 def whose(path: str, own: str, record: str, names: list[str]) -> tuple[str | None, str | None]:
     """(why the file at `path` may not be replaced, None when it may; the text this conversation left there)."""
     made, was = left_by_us(record, names, path, own)
+    if not made and beside_ours(path):
+        made, was = True, (held(path) or b"").decode("utf-8", "replace")
     if not made:
         return NOT_OURS.format(path=path), None
     if not same(held(path), was):

@@ -13,7 +13,7 @@ from komet.hub.accounts import AccountStore
 from komet.hub.agent import persona
 from komet.hub.app import create_hub
 from komet.hub.door import RemoteDoor
-from komet.hub.engine import Engine
+from komet.hub.engine import Engine, in_folder
 from komet.hub.store import ConversationStore
 from komet.hub.tasks import PASSED, PER_HOUR, RUN_LINE, TaskStore
 
@@ -270,7 +270,8 @@ def test_a_run_is_an_ordinary_turn_for_the_owning_account_and_its_message_carrie
             assert start["workspace"]["working_dir"] == f"/workspace/hub/{account.id}/{conversation}"  # the owner's own folder, as for a typed message
             ordinary = (await owner.post("/hub/api/conversations", json={"text": "Hello."}, headers=BROWSER)).json()["id"]
             typed = hub.started()[-1]
-            assert start["agent"] == typed["agent"] and start.get("hook_config") == typed.get("hook_config")  # same agent, same guard
+            assert start["agent"] == in_folder(typed["agent"], start["workspace"]["working_dir"])
+            assert start.get("hook_config") == typed.get("hook_config")  # same agent, same guard
             hub.engine.conversations[ordinary]["status"] = "finished"
             items = (await owner.get(f"/hub/api/conversations/{conversation}/events")).json()["items"]
             assert [(i["kind"], i["text"], i.get("task")) for i in items] == [("user", SENT, True)]

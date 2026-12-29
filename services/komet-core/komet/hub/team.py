@@ -28,7 +28,7 @@ import shlex
 import time
 import uuid
 
-from .agent import BROWSING, HOOKS, OFFLINE, ONLINE, REACH_OFFLINE, REACH_ONLINE, agent_spec, tools
+from .agent import BROWSING, HOOKS, OFFLINE, ONLINE, PAPERS, REACH_OFFLINE, REACH_ONLINE, agent_spec, tools
 from .engine import Engine, EngineError
 
 COMMAND = "handoff"
@@ -87,8 +87,9 @@ than a line). Fix what fails before you report; report what still fails with the
     "writer": {
         "does": "makes a document: Word, Excel, PowerPoint, PDF or Markdown",
         "browser": False,
-        "work": """* Make the document as a file in the folder, in the form asked for: Word (python-docx), Excel (openpyxl), \
-PowerPoint (python-pptx), PDF (reportlab) or Markdown. Use what is in the folder (notes, data, drafts) as your \
+        "work": """* Make the document as a file in the folder, in the form asked for: Excel (openpyxl), PowerPoint (python-pptx) or Markdown. \
+""" + PAPERS + """
+* Use what is in the folder (notes, data, drafts) as your \
 source and say which files you used.
 * Open the file you made again with code and check that it holds what it should (headings, tables, numbers).
 * Say what in the document is your own wording or assumption and was not checked against a source.""",
