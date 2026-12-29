@@ -85,9 +85,19 @@ def answer(asked, folder):
     return {"jsonrpc": "2.0", "id": number, "result": result}
 
 
+def way_out(proxy):
+    os.environ["HTTPS_PROXY"] = os.environ["HTTP_PROXY"] = os.environ["https_proxy"] = os.environ["http_proxy"] = proxy  # the engine passes none on
+
+
 def main(argv):
     folder, proxy = argv
-    os.environ["HTTPS_PROXY"] = os.environ["HTTP_PROXY"] = os.environ["https_proxy"] = os.environ["http_proxy"] = proxy  # the engine passes none on
+    chat = "@" + os.path.basename(folder.rstrip("/"))
+    with contextlib.suppress(ImportError):  # a conversation from before its tools could be chosen, and now they were
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import toolbox
+        if toolbox.was_chosen(chat):
+            return toolbox.serve(folder, proxy, chat)
+    way_out(proxy)
     for line in sys.stdin:
         try:
             asked = json.loads(line)

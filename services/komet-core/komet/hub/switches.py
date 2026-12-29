@@ -14,17 +14,19 @@ from pathlib import Path
 ON_OFF = ("on", "off")
 CHOICES = {"internet": ON_OFF, "browser": ON_OFF, "team": ON_OFF, "tasks": ON_OFF, "context": ("32k", "64k", "128k", "256k"),
            "loaded": ("always", "1h", "10m")}  # and "model", whose values are the models that are here (komet/hub/models.py `may_use`)
+RELEASE = {"release": ("look", "go")}  # a newer KOMET (komet/hub/release.py), asked for the same way
 REMOVAL = {"remove": ("list", "all", "keep")}  # "Delete everything" (komet/hub/removal.py): not a switch, asked for the same way
 WIDER = (("internet", "on"), ("browser", "on"))  # the agent reaches more afterwards: the password is typed again, and the
 # computer's side asks on its own desktop (komet_switch.QUESTIONS), which this side can neither see nor answer
 STATES = ("asking", "working", "busy", "done", "refused", "failed")
 ALIVE = 30.0  # seconds since the computer's side last wrote; while it asks on the desktop it goes on writing, while it makes a change it does not
-CHANGING = 1800.0
+CHANGING, UPDATING = 1800.0, 5400.0
 
 
 class Switches:
     def __init__(self, folder, *, clock=time.time):
         self._ask, self._said, self._clock = Path(folder) / "ask" / "request.json", Path(folder) / "said" / "status.json", clock
+        self.released = Path(folder) / "said" / "release.json"  # the newest release, written by the computer's side
         self.listed = Path(folder) / "said" / "removal.json"  # what "Delete everything" would delete, written by the computer's side
 
     def state(self) -> dict:
@@ -40,7 +42,8 @@ class Switches:
         else:
             last = {key: last.get(key) for key in ("id", "word", "value", "state", "text", "at")}
         age = self._clock() - alive
-        here = age < (CHANGING if last and last["state"] == "working" else ALIVE)
+        here = age < (UPDATING if last and last["word"] in RELEASE and last["state"] == "working" else CHANGING if last
+                      and last["state"] == "working" else ALIVE)
         return {"here": here, "last": last, "waiting": here and self._ask.exists()}
 
     def ask(self, word: str, value: str, *, stop: bool) -> str:

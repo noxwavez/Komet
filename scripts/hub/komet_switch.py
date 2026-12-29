@@ -9,7 +9,10 @@ word, and komet-hub.sh takes only a model the model server already has. What cam
 komet-core is not trusted here: whatever it writes, no more can happen than the changes on the list, at most LIMIT of
 them in SPAN seconds. What lets the agent reach more (QUESTIONS) happens only after somebody pressed Allow on this
 computer's own desktop: the page's password is komet-core's to check, this answer never passes through komet-core.
-Remote access, updates, backups, accounts and `down` are not on the list and never will be from here.
+Remote access, backups, accounts and `down` are not on the list and never will be from here.
+
+"Update" (RELEASE) is apart too: the page can have it looked up whether there is a newer release, and can ask for it. Which one, and
+where it comes from, is not the page's to say: the newest release of the place this KOMET was installed from, and never an older one.
 
 "Delete everything" (REMOVAL) is apart from the switches: the page can have the list of what would go made, and can ask
 for the removal, which always puts the question on this desktop. komet-remove.sh does it, in a unit of its own, because
@@ -41,7 +44,8 @@ LINES = {"internet": "KOMET_HUB_INTERNET", "browser": "KOMET_HUB_BROWSER", "team
 NAMES = {"internet": "The agent's internet", "browser": "The agent's browser", "team": "Specialists",
          "tasks": "Tasks", "context": "The context size", "loaded": "How long the model stays loaded", "model": "The model"}
 REMOVAL = {"remove": ("list", "all", "keep")}  # look only; everything; everything but saved files and backups, which are moved first
-ASKED, SAID, LISTED = "request.json", "status.json", "removal.json"
+RELEASE = {"release": ("look", "go")}  # is there a newer release of KOMET; move to it
+ASKED, SAID, LISTED, RELEASED = "request.json", "status.json", "removal.json", "release.json"
 MAX_BYTES = 400
 FRESH = 60.0  # seconds: an older request (this program was not running) is dropped, not carried out late
 LIMIT, SPAN = 6, 600.0
@@ -65,6 +69,8 @@ REMOVE_KEPT = {"all": "\n\nSaved files (Outputs) and the backups in KOMET's fold
                "keep": "\n\nSaved files (Outputs) and backups are moved to {kept} first."}
 REMOVE_STARTS = 90.0  # seconds: by then the removal has taken this service away, or it did not get that far
 COMMAND_SECONDS = 900
+UPDATE_SECONDS = 5400  # an update may make every part of KOMET anew, over a slow line
+NOTES = 6000  # characters of a release's notes that are kept
 ANSWER_SECONDS = 120
 
 
@@ -100,7 +106,7 @@ def read_request(folder: Path, *, now=time.time) -> dict | None:
     if data["word"] == "model" and isinstance(data["value"], str) and len(data["value"]) <= 170 and ".." not in data["value"]:
         named = MODEL.fullmatch(data["value"])
         return {"id": data["id"], "word": "model", "value": f"{named[1]} {named[2]}", "stop": data["stop"]} if named else None
-    for word, values in (WORDS | REMOVAL).items():
+    for word, values in (WORDS | REMOVAL | RELEASE).items():
         for value in values:
             if data["word"] == word and data["value"] == value:
                 return {"id": data["id"], "word": word, "value": value, "stop": data["stop"]}
@@ -242,8 +248,8 @@ class Switcher:
     the page came back; `notify(text)` tells the person at the computer; `question(text, beat)` asks them (ask_desktop);
     `remover` looks and removes (class Remover). All are replaced in the tests."""
 
-    def __init__(self, home: Path, *, run, answers, notify, question, remover=None, clock=time.time):
-        self._remover = remover
+    def __init__(self, home: Path, *, run, answers, notify, question, remover=None, releases=None, clock=time.time):
+        self._remover, self._releases = remover, releases
         self.ask, self.said, self.env = home / "switch" / "ask", home / "switch" / "said", home / "komet-hub.env"
         self._run, self._answers, self._notify, self._question, self._clock = run, answers, notify, question, clock
         self._times: list[float] = []
@@ -278,6 +284,9 @@ class Switcher:
         self._times = [at for at in self._times if now - at < SPAN]
         if word in REMOVAL:
             self.remove(told, asked["stop"])
+            return True
+        if word in RELEASE:
+            self.release(told, asked["stop"])
             return True
         before = present(self.env, word)
         if before == value:
@@ -334,6 +343,46 @@ class Switcher:
                 "nowhere": "There is no desktop on the computer to ask on, so nothing was changed. At the computer: "
                            f"komet-hub.sh {told['word']} {told['value']}",
                 }.get(answer, "Not allowed at the computer. Nothing was changed.")
+
+    def release(self, told: dict, stop: bool) -> None:
+        """Look whether there is a newer release, or move to it. The command keeps a copy of the data first and puts the version
+        from before back when the new one does not start."""
+        if self._releases is None or len(self._times) >= LIMIT:
+            self.say(**told, state="refused", text="That is not possible here." if self._releases is None else
+                     "Asked for too often in a few minutes. Wait ten minutes, then try again.")
+            return
+        self._times.append(self._clock())
+        self.say(**told, state="working", text="")
+        found, why = self._releases.look()
+        if found is None:
+            self.say(**told, state="failed", text=why)
+            return
+        self._released(found)
+        if told["value"] == "look" or not found["newer"]:
+            self.say(**told, state="done", text="" if found["newer"] else "KOMET is up to date.")
+            return
+        code, wrote = self._run(["update", "release", *(["--now"] if stop else [])])
+        if code != 0 and "Nothing was changed." in wrote and "KOMET is " in wrote:
+            self._times.pop()
+            self.say(**told, state="busy", text="KOMET is working in a conversation, and the update would cut it off. Nothing was changed.")
+            return
+        if code == 0 and self._answers():
+            self._released({**found, "now": found["latest"], "newer": False})
+            self.say(**told, state="done", text=f"KOMET is updated to {found['latest']}.")
+            self._notify(f"KOMET is updated to {found['latest']}.")
+            return
+        text = ("The new version did not start, so the one from before is running again. Your data was not changed." if self._answers() else
+                "The update did not work, and KOMET did not come back by itself. At the computer: komet-hub.sh back")
+        if "changes of its own" in wrote:
+            text = "KOMET's installed files were changed by hand, so it was not updated. At the computer, komet-hub.sh update says which."
+        self.say(**told, state="failed", text=text)
+        self._notify(text)
+
+    def _released(self, found: dict) -> None:
+        aside = self.said / (RELEASED + ".new")
+        aside.write_text(json.dumps({**found, "at": self._clock()}), encoding="utf-8")
+        aside.chmod(0o644)
+        aside.replace(self.said / RELEASED)
 
     def remove(self, told: dict, stop: bool) -> None:
         """Delete everything: make the list for the page, or ask on the desktop and hand the work to a unit of its own."""
@@ -415,6 +464,51 @@ class Remover:
         return f"The removal has not come far in {REMOVE_STARTS:.0f} seconds. {logs}"
 
 
+class Releases:
+    """The newest release of the place the installed KOMET came from, told by its tags (v1.2.3), and what GitHub says is new in it."""
+
+    def __init__(self, app: Path, *, fetch=None):
+        self._app, self._fetch = app, fetch or self._get
+
+    def _git(self, *words):
+        try:
+            done = subprocess.run(["git", "-C", str(self._app), *words], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                                  timeout=120, check=False, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    @staticmethod
+    def _get(address: str) -> dict:
+        asked = urllib.request.Request(address, headers={"User-Agent": "KOMET", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(asked, timeout=20) as answer:
+            return json.loads(answer.read(1_000_000))
+
+    def look(self) -> tuple[dict | None, str]:
+        place = self._git("remote", "get-url", "origin")
+        if not place:
+            return None, "This KOMET has nowhere to fetch a newer version from."
+        if self._git("fetch", "-q", "--tags", "origin", "+refs/heads/*:refs/remotes/origin/*") is None:
+            return None, "The place KOMET's releases are kept could not be reached. Is this computer online?"
+        tags = [re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag) for tag in (self._git("tag", "-l") or "").split()]
+        numbers = [tuple(map(int, tag.groups())) for tag in tags if tag]
+        if not numbers:
+            return None, "There is no release there yet."
+        latest = ".".join(map(str, max(numbers)))
+        newer = self._git("merge-base", "--is-ancestor", f"v{latest}^{{commit}}", "HEAD") is None  # a later state than the release is no older one
+        near = self._git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
+        found = {"now": near[1:] if near else "", "latest": latest, "newer": newer, "title": f"KOMET {latest}", "notes": "", "page": ""}
+        project = re.fullmatch(r"(?:https://github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?", place)
+        if project:
+            found["page"] = f"https://github.com/{project[1]}/releases/tag/v{latest}"
+            try:
+                told = self._fetch(f"https://api.github.com/repos/{project[1]}/releases/tags/v{latest}")
+                found.update(title=str(told.get("name") or found["title"])[:200], notes=str(told.get("body") or "")[:NOTES])
+            except (OSError, ValueError, AttributeError):
+                pass  # the version is known all the same; its page has the notes
+        return found, ""
+
+
 def main(words=()) -> int:
     if len(words) == 2 and words[0] == "--tell":  # komet-remove.sh, at its end
         tell_desktop(words[1])
@@ -428,7 +522,7 @@ def main(words=()) -> int:
         # nothing from the request is in `words`: read_request gave back entries of WORDS
         try:
             done = subprocess.run(["bash", str(script), *words], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                  text=True, errors="replace", timeout=COMMAND_SECONDS, check=False)
+                                  text=True, errors="replace", timeout=UPDATE_SECONDS if words[0] == "update" else COMMAND_SECONDS, check=False)
         except subprocess.TimeoutExpired:
             print(f"komet-switch: {' '.join(words)}: no end after {COMMAND_SECONDS} s", flush=True)
             return 124, ""
@@ -461,7 +555,7 @@ def main(words=()) -> int:
             pass  # no desktop: the page says it all the same
 
     switcher = Switcher(home, run=run, answers=answers, notify=notify, question=ask_desktop,
-                        remover=Remover(script, home, "komet-removal"))
+                        remover=Remover(script, home, "komet-removal"), releases=Releases(script.parents[2]))
     written = 0.0
     while True:
         try:

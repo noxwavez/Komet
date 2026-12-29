@@ -329,6 +329,22 @@ html.steps-hidden .steps{display:none}
 #note:empty{display:none}
 #editing{margin:0 0 .4rem;color:var(--dim);font-size:.85rem}
 #editing button{padding:.1rem .55rem;font-size:.8rem;margin-left:.3rem}
+/* the plus: the tools of one conversation */
+#bar-tools{position:relative}
+#chat-tools{position:absolute;z-index:6;left:0;bottom:calc(100% + .5rem);width:min(23rem,calc(100vw - 3rem));max-height:min(26rem,55vh);overflow:auto;display:grid;gap:.1rem;padding:.4rem;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px var(--shadow)}
+#chat-tools[hidden]{display:none}
+#chat-tools h3{margin:.4rem .6rem .15rem;font-size:.75rem;font-weight:600;color:var(--dim)}
+#chat-tools button{display:flex;align-items:center;gap:.8rem;text-align:left;background:none;border-color:transparent;padding:.42rem .6rem;border-radius:8px}
+#chat-tools button:hover,#chat-tools button:focus-visible{background:var(--raise);outline:none}
+#chat-tools span{flex:1;min-width:0}
+#chat-tools b{font-weight:500}
+#chat-tools small{display:block;color:var(--dim);font-size:.78rem;line-height:1.35}
+#chat-tools [aria-checked]::after{content:"";flex:none;width:1.9rem;height:1.1rem;border-radius:999px;background:radial-gradient(circle at .55rem 50%,var(--dim) .36rem,transparent .39rem) var(--well);border:1px solid var(--line)}
+#chat-tools [aria-checked="true"]::after{background:radial-gradient(circle at calc(100% - .55rem) 50%,var(--on-accent) .36rem,transparent .39rem) var(--accent);border-color:var(--accent)}
+#chat-tools p{margin:.2rem .6rem;font-size:.82rem;color:var(--dim)}
+#chat-tools p:empty{display:none}
+#chat-tools .warn{color:var(--warm)}
+#chat-tools .more{color:var(--accent);border-top:1px solid var(--line);border-radius:0 0 8px 8px;margin-top:.2rem}
 #attached{list-style:none;margin:0 0 .4rem;padding:0;display:flex;flex-wrap:wrap;gap:.4rem}
 #attached:empty{display:none}
 #attached li{display:flex;align-items:center;gap:.4rem;background:var(--raise);border:1px solid var(--line);border-radius:999px;padding:.1rem .3rem .1rem .7rem;font-size:.82rem}
@@ -476,9 +492,14 @@ dialog p{margin:.4rem 0;color:var(--dim);font-size:.88rem}
 #settings{width:min(46rem,calc(100% - 2rem));height:min(46rem,calc(100% - 3rem))}
 #settings[open]{display:flex;flex-direction:column}
 #settings-body{flex:1;min-height:0;display:flex;gap:1.2rem;margin-top:.9rem}
-#settings-nav{flex:none;width:9rem;display:grid;gap:.15rem;align-content:start}
-#settings-nav button{text-align:left;background:none;border-color:transparent;color:var(--dim);padding:.4rem .6rem}
-#settings-nav button[aria-current="true"]{color:var(--text);background:var(--raise)}
+#settings-nav{--soft:color-mix(in oklab,var(--line) 75%,transparent);flex:none;width:10.6rem;overflow:auto;display:grid;gap:.25rem;align-content:start}
+#settings-nav button{text-align:left;background:none;border-color:var(--soft);border-radius:9px;color:var(--dim);padding:.32rem .7rem}
+#settings-nav button:hover{border-color:var(--line);color:var(--text)}
+#settings-nav button[aria-current="true"]{color:var(--text);background:var(--raise);border-color:color-mix(in oklab,var(--accent) 45%,var(--line))}
+/* the parts of a page of Settings, each in a soft frame */
+#settings :is(.group,#password-form){border:1px solid color-mix(in oklab,var(--line) 75%,transparent);border-radius:12px;padding:.35rem 1rem .6rem;margin:0 0 .8rem}
+#settings :is(.group,#password-form)>:is(h3,label:first-child>h3){margin-top:.6rem}
+#settings :is(.group,#password-form)>:is(.row,ul,form):last-child,#settings :is(.group,#password-form)>:is(ul,form):last-child>li:last-child,#settings :is(.group,#password-form)>form:last-child>.row:last-child{border-bottom:none}
 #settings-parts{flex:1;min-width:0;overflow:auto;padding:0 .4rem 0 .35rem}
 .row{display:flex;align-items:center;justify-content:space-between;gap:1.2rem;padding:.7rem 0;border-bottom:1px solid var(--line)}
 .row>span:first-child{min-width:0}
@@ -541,8 +562,54 @@ dialog p{margin:.4rem 0;color:var(--dim);font-size:.88rem}
 .try button{text-align:left;line-height:1.4;padding:.6rem .8rem}
 #welcome-foot{display:flex;align-items:center;gap:.5rem;margin-top:1rem}
 #welcome-at{flex:1;color:var(--dim);font-size:.85rem}
+/* Tools, and Update KOMET (tools.js) */
+#tools h3,#update h3{margin:1.3rem 0 .2rem;font-size:1rem}
+#tools label h3{display:inline-block}
+#tools p,#update p{font-size:.9rem;line-height:1.45}
+.tool-list{list-style:none;margin:.2rem 0 0;padding:0}
+.tool-list li{display:flex;align-items:center;gap:.8rem;padding:.65rem 0;border-bottom:1px solid var(--line)}
+.tool-list li>div:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.tool-list b,#tool-actions b{font-weight:600}
+.tool-list em,#tool-actions em{margin-left:.5rem;font-style:normal;font-size:.78rem;white-space:nowrap;color:var(--accent);border:1px solid currentColor;border-radius:999px;padding:.05rem .55rem}
+.tool-list em.dim,#tool-actions em.dim{color:var(--dim)}
+.tool-list em.warm,#tool-actions em.warm{color:var(--warm)}
+.tool-list em.bad{color:var(--bad)}
+#tools small,#tool-dialog small{display:block;color:var(--dim);font-size:.82rem;line-height:1.4}
+#tools small span{display:inline}
+#tools .warn,#tool-dialog .warn{color:var(--warm)}
+#tools a,#tool-dialog a,#update a{color:var(--accent)}
+#tools-note{min-height:1.3em;color:var(--warm)}
+#tools .try-it{margin-top:.35rem;padding:.2rem .6rem;font-size:.82rem;text-align:left;color:var(--accent);background:none}
+#tools-bar{display:block;width:100%;height:.4rem;margin:.8rem 0 .2rem;accent-color:var(--accent)}
+.tool-list .in-new{display:inline-flex;align-items:center;gap:.45rem;margin-top:.35rem;font-size:.82rem;color:var(--dim);cursor:pointer}
+#tools-search .row{border:none;padding:.2rem 0}
+#tools-search input{flex:1;min-width:0}
+#tools details{margin-top:1.2rem;border:1px solid var(--line);border-radius:10px;padding:.7rem .9rem}
+#tools summary{cursor:pointer;font-weight:600}
+#tools details ul{margin:.6rem 0 0;padding-left:1.1rem;font-size:.9rem;line-height:1.5}
+#tools details li{margin:.3rem 0}
+#tools-hand{width:100%;margin-top:.5rem;font-family:ui-monospace,monospace;font-size:.85rem;resize:vertical}
+#tools-by-hand{margin-top:.6rem;font-size:.9rem}
+#tools-by-hand .row,#tools-found-part .row{border:none}
+#tool-dialog h2{font-size:1.15rem}
+#tool-dialog .field input,#tool-dialog .field select{width:100%;margin-top:.35rem}
+#tool-dialog .row{border:none;padding-bottom:0}
+#tool-dialog .row h3{flex:1;margin:0;font-size:1rem}
+#tool-actions{list-style:none;margin:.3rem 0 0;padding:0;max-height:19rem;overflow:auto;border:1px solid var(--line);border-radius:10px}
+#tool-actions li{border-bottom:1px solid var(--line)}
+#tool-actions li:last-child{border:none}
+#tool-actions label{display:flex;gap:.7rem;padding:.55rem .7rem;cursor:pointer;align-items:flex-start}
+#tool-actions input{margin-top:.2rem;flex:none}
+#tool-actions span{min-width:0;overflow-wrap:anywhere}
+#settings-nav #nav-update{color:var(--text)}
+#update-found{margin-top:.8rem;padding:.9rem 1.1rem;border:1px solid var(--line);border-radius:12px}
+#update-notes{font-size:.9rem;line-height:1.5}
+#update-notes>b{display:block;margin:.7rem 0 .2rem}
+#update-notes ul{margin:.3rem 0;padding-left:1.1rem}
+#update-found .row{border:none;padding-bottom:0}
+#update .go{color:var(--on-accent);background:var(--accent);border-color:var(--accent);font-weight:600}
 /* Delete everything: the last part of Settings, apart from the others and in red, and its dialog */
-#settings-nav #nav-remove{margin-top:1.2rem;color:var(--bad)}
+#settings-nav #nav-remove{margin-top:.8rem;color:var(--bad)}
 #remove-part{border:1px solid var(--bad);border-radius:12px;padding:.9rem 1.1rem 1.1rem}
 /* Health, and the line above the message box when the disk is nearly full */
 #health-part h3{margin:0 0 .3rem;font-size:1rem}

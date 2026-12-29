@@ -8,6 +8,7 @@ it is not known whether the engine took a request, the caller is told so.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -25,6 +26,7 @@ PAGE = 100
 MAX_PAGES = 200
 MAX_FILES, MAX_PATH = 500, 400
 RECORDS = 400  # commands of komet-core's own the engine keeps a record of before the records are cleared (two small files each)
+TOOLBOX, TOOLS_FOLDER = "python3 /opt/komet/toolbox.py", "/workspace/.komet-tools"
 READER = "python3 /opt/komet/doctext.py"  # in the engine's image (services/komet-engine/Dockerfile)
 PAGER = "python3 /opt/komet/docpages.py"  # the same for its layout: the document's first pages as pictures in a folder
 PAGES_FOLDER = "/tmp/komet-pages"  # noqa: S108  in the engine's container, outside every conversation's folder
@@ -80,10 +82,29 @@ def web_tools(folder: str = "/workspace") -> dict:
     return {WEB: {"command": "python3", "args": ["/opt/komet/webtools.py", folder, PROXY]}}
 
 
-def in_folder(agent: dict, folder: str) -> dict:
-    """The agent with its web tools, if it has them, working in this folder."""
+ADDED = "tools"  # what the person added in Settings, Tools (komet/hub/tools.py), behind one small program of KOMET's
+
+
+CHAT = "@"  # before a conversation's id: the program looks there first for what was chosen in it (`choose` below)
+
+
+def added_tools(tools, internet: bool, folder: str = "/workspace", conversation: str = "") -> dict:
+    """`tools`: "web" for KOMET's own web tools, and the ids of added ones."""
+    return {ADDED: {"command": "python3", "args": ["/opt/komet/toolbox.py", "serve", folder, PROXY if internet else "-", CHAT + conversation, *tools]}}
+
+
+def in_folder(agent: dict, folder: str, conversation: str = "") -> dict:
+    """The agent with its web tools and added tools, if it has them, working in this folder as this conversation."""
     given = agent.get("mcp_config")
-    return {**agent, "mcp_config": {**given, **web_tools(folder)}} if isinstance(given, dict) and WEB in given else agent
+    if not isinstance(given, dict):
+        return agent
+    given = dict(given)
+    if WEB in given:
+        given |= web_tools(folder)
+    words = (given.get(ADDED) or {}).get("args")
+    if isinstance(words, list) and len(words) > 4:
+        given |= added_tools(words[5:], words[3] == PROXY, folder, conversation)
+    return {**agent, "mcp_config": given}
 
 
 class EngineError(RuntimeError):
@@ -165,7 +186,7 @@ class Engine:
         body = {
             "conversation_id": self._id(conversation_id),
             "workspace": {"kind": "LocalWorkspace", "working_dir": working_dir},
-            "agent": in_folder(agent, working_dir), "max_iterations": max_iterations or self.steps(), "autotitle": False,
+            "agent": in_folder(agent, working_dir, self._id(conversation_id)), "max_iterations": max_iterations or self.steps(), "autotitle": False,
         }
         if hooks:
             body["hook_config"] = hooks
@@ -224,6 +245,51 @@ class Engine:
         if not isinstance(said, dict):
             raise EngineError("The copy could not be made.")
         return said
+
+    async def toolbox(self, *words: str, wait: int = 60) -> dict:
+        """KOMET's program for added tools (services/komet-engine/toolbox.py), run in the engine: what it said. No key is ever in `words`:
+        the engine writes down the commands komet-core runs."""
+        code, out = await self._bash(" ".join([TOOLBOX, *(shlex.quote(word) for word in words)]), HOME, wait)
+        try:
+            said = json.loads(out.strip().splitlines()[-1]) if code == 0 else None
+        except (ValueError, IndexError):
+            said = None
+        if not isinstance(said, dict):
+            raise EngineError("The agent engine did not answer.")
+        return said
+
+    async def tool_told(self, tool: str, told: dict) -> None:
+        """What a tool is started with, its keys too, as a file only the engine's user reads."""
+        await self._bash(f"mkdir -p -m 700 {TOOLS_FOLDER}/{shlex.quote(tool)}", HOME)
+        response = await self._client.post("/api/file/upload", params={"path": f"{TOOLS_FOLDER}/{tool}/tool.json"},
+                                           files={"file": ("upload", json.dumps(told).encode(), "application/octet-stream")}, timeout=30.0)
+        if response.status_code not in (200, 201):
+            raise EngineError("The agent engine did not take the tool's settings.")
+
+    async def choose(self, conversation_id: str, tools) -> None:
+        """Which tools a conversation has, laid down for the programs that give them (toolbox.py, guard.py)."""
+        chat = self._id(conversation_id).replace("-", "")
+        await self._bash(f"mkdir -p -m 700 {TOOLS_FOLDER}/.chats", HOME)
+        response = await self._client.post("/api/file/upload", params={"path": f"{TOOLS_FOLDER}/.chats/{chat}.json"},
+                                           files={"file": ("upload", json.dumps({"tools": list(tools)}).encode(), "application/octet-stream")},
+                                           timeout=30.0)
+        if response.status_code not in (200, 201):
+            raise EngineError("The agent engine did not take the choice of tools.")
+
+    async def reload(self, conversation_id: str) -> None:
+        """The engine lets go of a conversation nothing runs in and takes it up again with the next message: only then does it ask
+        its programs anew which tools there are. Looked at with this engine: nothing that was said is lost."""
+        try:
+            await self._call("POST", f"/api/conversations/{self._id(conversation_id)}/archive", ok=(200, 201), mutation=True)
+        finally:
+            await self.wake(conversation_id)
+
+    async def wake(self, conversation_id: str) -> None:
+        await self._call("POST", f"/api/conversations/{self._id(conversation_id)}/unarchive", ok=(200, 201), mutation=True)
+
+    async def unchoose(self, conversation_id: str) -> None:
+        with contextlib.suppress(EngineError):
+            await self._bash(f"rm -f {TOOLS_FOLDER}/.chats/{self._id(conversation_id).replace('-', '')}.json", HOME)
 
     async def use_model(self, conversation_id: str, llm: dict) -> None:
         """The conversation goes on with another model; what makes its summaries does too (looked at with this engine)."""

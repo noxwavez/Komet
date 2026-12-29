@@ -32,7 +32,7 @@ from . import team as helpers
 from .accounts import LIFE_SECONDS, Account, AccountError, AccountStore
 from .advanced import Advanced
 from .advanced import routes as advanced_routes
-from .agent import agent_spec, hooks, project_block, with_brain
+from .agent import agent_spec, hooks, in_zone, project_block, with_brain
 from .brain import BrainStore
 from .brainroutes import add_brain
 from .door import is_remote
@@ -57,6 +57,7 @@ from .models import routes as model_routes
 from .moves import Mover, told_of_move
 from .paths import said, shown
 from .place import folder_name
+from .release import routes as release_routes
 from .removal import routes as removal_routes
 from .second import NOTE as CHECKING
 from .second import Second, Work, look_of
@@ -71,6 +72,8 @@ from .tasks import TASKS as MAX_TASKS
 from .tasks import asked as task_asked
 from .tasks import passed as task_passed
 from .team import Team
+from .tools import ToolRefused, Tools
+from .tools import routes as tool_routes
 from .view import replaces, shot, usage, view, with_cut, with_replaced
 from .warm import Warm
 from .words import Reader, Words
@@ -80,7 +83,7 @@ log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/hub.js": ("hub.js", "text/javascript; charset=utf-8"),
          "/project.js": ("project.js", "text/javascript; charset=utf-8"), "/brain.js": ("brain.js", "text/javascript; charset=utf-8"),
-         "/more.js": ("more.js", "text/javascript; charset=utf-8"),
+         "/more.js": ("more.js", "text/javascript; charset=utf-8"), "/tools.js": ("tools.js", "text/javascript; charset=utf-8"),
          "/hub.css": ("hub.css", "text/css; charset=utf-8")}
 COOKIE = "komet_hub"
 MAX_BODY, MAX_TEXT, MAX_CACHED = 64 * 1024, 20_000, 64
@@ -471,7 +474,8 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
                remote: str | None = None, team: bool = False, follow: bool = False, switches: Switches | None = None,
                last_backup=None, words: Words | None = None, brain: BrainStore | None = None, learns: Model | None = None,
                life: LifeStore | None = None, health: Health | None = None, version=None,
-               advanced: Advanced | None = None, models: Models | None = None, loaded: str = "always", computer=None, home: str | None = None,
+               advanced: Advanced | None = None, models: Models | None = None, tools: Tools | None = None, loaded: str = "always", computer=None,
+               home: str | None = None,
                prefix: str = "/hub") -> FastAPI:
     """`team`: the owner turned KOMET's specialists on (komet/hub/team.py). `follow`: komet-core itself follows every
     turn it started to its end, so that a hand-off is carried out with no page open; komet-core's own hub always
@@ -486,15 +490,15 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
     # the same for every conversation; made once. `internet` is whether the engine was started with its way out (the proxy).
     # `writing` is there when the hub listens for the words of an answer as they are written: only then is the model asked to send them so.
     # `without`: what a conversation's project does without; it only takes away from what this KOMET has.
-    def agent_of(without: tuple[str, ...] = ()) -> dict:
-        return agent_with(without, advanced.temperature if advanced is not None else None)
+    def agent_of(without: tuple[str, ...] = (), added: tuple | None = None) -> dict:
+        return agent_with(without, advanced.temperature if advanced is not None else None, added)
 
     @functools.lru_cache(maxsize=32)
-    def agent_with(without: tuple[str, ...], temperature: float | None) -> dict:
+    def agent_with(without: tuple[str, ...], temperature: float | None, added: tuple | None) -> dict:
         return agent_spec(model=model, model_url=model_url, context=context, internet=internet, stream=writing is not None,
                           browser=browser, team=helpers.told() if team else "",  # `browser`: the owner turned the agent's own browser on
                           tasks=tasks is not None and tasks_on, # tasks turned on: only then is the agent told of `task-add`
-                          without=without, temperature=temperature)
+                          without=without, temperature=temperature, added=added)
     if advanced is not None:
         engine.steps = lambda: advanced.steps
     fitted: set[str] = set()  # the conversations known to go with the model in use (see `fit`)
@@ -826,9 +830,12 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
         project = await asyncio.to_thread(conversations.project, row["account"], where["project"]) if where and where["project"] else None
         given = await asyncio.to_thread(conversations.given, row["parent"])
         without = tuple(part for part in setting.SWITCHES if part in (*setting.taken(project), *(given["without"] if given else ())))
-        if project is None and not without:
+        if project is None and not without and tasks is None:
             return None
-        return specialist(row["who"], without, setting.rules_block(project) if project else ""), hooks(without)
+        made = specialist(row["who"], without, setting.rules_block(project) if project else "")
+        if tasks is not None:  # as KOMET itself, in `begin`
+            made = in_zone(made, (await asyncio.to_thread(tasks.switch, row["account"]))["zone"])
+        return made, hooks(without)
 
     crew = Team(conversations, engine, on=team, writing=writing, ended=child_ended, sent=report_sent, halt=halt_specialist, shaped=specialist_of,
                 specs={name: specialist(name) for name in helpers.SPECIALISTS})
@@ -863,7 +870,10 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
         if conversation in fitted:
             return
         try:
-            agent = (await engine.info(conversation)).get("agent")
+            told = await engine.info(conversation)
+            agent = told.get("agent")
+            if told.get("archived_at"):  # komet-core was stopped in the middle of a change of its tools (`Engine.reload`)
+                await engine.wake(conversation)
         except EngineError:
             return  # sending says what is wrong
         theirs, now = agent.get("llm") if isinstance(agent, dict) else None, agent_of()["llm"]
@@ -903,6 +913,9 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
                 line = "\n".join(part for part in (COPIED, line) if part)
             went = told_of_move(await asyncio.to_thread(conversations.move, conversation))
             line = "\n".join(part for part in (went, line) if part)
+            choice = await asyncio.to_thread(conversations.chosen, conversation) if tools is not None else None
+            if choice and choice["tell"]:
+                line = "\n".join(part for part in (tools.told(choice["tools"]), line) if part)
             cuts = await asyncio.to_thread(conversations.untold_cuts, conversation)
             line = "\n".join(part for part in (told_of_cuts(list(cuts.values())), line) if part)
             if check:
@@ -922,6 +935,8 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
             held.sent += 1
             await asyncio.to_thread(conversations.turn_begins, conversation)
             await crew.told(steps)
+            if choice and choice["tell"]:
+                await asyncio.to_thread(conversations.choice_told, conversation)
             await asyncio.to_thread(conversations.cuts_told, conversation, cuts, message)
             if project is not None:  # only once it has gone: what the engine refused is told with the next message
                 await asyncio.to_thread(conversations.give, conversation, project["id"], setting.stamp(project))
@@ -990,6 +1005,7 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
                 follow_turn(Account(account, "", ""), conversation)
 
     def resumed() -> asyncio.Task | None:
+        hub.state.seeding = asyncio.get_running_loop().create_task(tools.seed()) if tools is not None else None
         hub.state.resuming = asyncio.get_running_loop().create_task(resume()) if follow else None  # held, so it is not lost half-way
         return hub.state.resuming
 
@@ -1009,6 +1025,7 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
     @hub.get("/project.js")
     @hub.get("/brain.js")
     @hub.get("/more.js")
+    @hub.get("/tools.js")
     @hub.get("/hub.css")
     async def static(request: Request):
         guard(request, change=False)
@@ -1146,10 +1163,13 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
     advanced_routes(hub, advanced, account_of=account_of, body_of=body_of, refuse=_Refused)
     model_routes(hub, models, account_of=account_of, body_of=body_of, remote=is_remote, refuse=_Refused,
                  changing=lambda: switches is not None and under_change(switches.state()))
+    tool_routes(hub, tools, account_of=account_of, body_of=body_of, remote=is_remote, refuse=_Refused)
     support_routes(hub, health, engine, account_of=account_of, version=version, computer=computer,
                    model=models.base if models else model, context=context,
                    parts={"internet": internet, "browser": browser, "specialists": team, "tasks": tasks_on,
                           "remote access": remote is not None})
+    release_routes(hub, switches, account_of=account_of, body_of=body_of, remote=is_remote, refuse=_Refused,
+                   fetching=lambda: models is not None and models.fetching())
     removal_routes(hub, switches, accounts, account_of=account_of, body_of=body_of, remote=is_remote, refuse=_Refused)
 
     def under_change(state: dict) -> bool:
@@ -1364,7 +1384,7 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
         return context
 
     async def begin(account: Account, text: str, project: dict | None, *, hold: bool = False, title: str | None = None,
-                    message: str | None = None, before=None, check: bool = True) -> str:
+                    message: str | None = None, before=None, check: bool = True, picked=None) -> str:
         """Make a conversation for the account and, unless `hold`, send its first message: the one way a conversation
         starts, whether the person wrote the message or a task of theirs is due. `project` is a row of this account's,
         looked up by the caller. `before(conversation)` is called once the conversation has its id and before the
@@ -1378,7 +1398,18 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
             context, without = await told_first(account, project, text), setting.taken(project)
             if project:
                 await asyncio.to_thread(conversations.give, conversation, project["id"], setting.stamp(project), without)
-            mine = {**agent_of(without), "agent_context": context} if context else agent_of(without)
+            mine = agent_of(without)
+            if tools is not None:
+                rows = tools.offered(browser=browser, without=without)
+                have = [row["id"] for row in rows if row["on"]] if picked is None else tools.pick(picked, rows)
+                mine = agent_of(without, tuple((row["id"], row["title"]) for row in rows if row["id"] in have and row["id"] != "browser"))
+                await asyncio.to_thread(conversations.choose, conversation, have)
+                if browser and "browser" not in without and "browser" not in have:  # the engine's own: it is there, and the guard keeps it shut
+                    await engine.choose(conversation, have)
+            if context:
+                mine = {**mine, "agent_context": context}
+            if tasks is not None:  # it keeps each account's time zone
+                mine = in_zone(mine, (await asyncio.to_thread(tasks.switch, account.id))["zone"])
             if project and brain is not None:
                 mine = with_brain(mine, brain_at(account.id, conversation) + "/pages.json")
             await engine.start(conversation, working_dir=folder_of(account, conversation), agent=mine, hooks=hooks(without))
@@ -1417,7 +1448,12 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
             if project["archived"]:
                 raise _Refused(409, "That project is archived. Take it out of the archive to start something in it.")
         try:
-            conversation = await begin(account, text, project, hold=hold)
+            picked = data.get("tools")  # the ids turned on in the menu beside the message box; nothing said: the default ones
+            if picked is not None and tools is not None:
+                tools.pick(picked, tools.offered(browser=browser, without=setting.taken(project)))
+            conversation = await begin(account, text, project, hold=hold, picked=picked)
+        except ToolRefused as exc:
+            raise _Refused(409, str(exc)) from None
         except _Unbegun as exc:
             answer = {"error": str(exc.error), "uncertain": exc.error.uncertain}
             return _json(502, answer | {"id": exc.conversation} if exc.conversation else answer)
@@ -1479,7 +1515,11 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
             whole = False
             given = await asyncio.to_thread(conversations.given, conversation)
             without = given["without"] if given else ()  # what the original began without, the fork is without too
+            choice = await asyncio.to_thread(conversations.chosen, conversation)
             try:
+                if choice:  # the fork has the tools its original has now
+                    await asyncio.to_thread(conversations.choose, fresh, choice["tools"], tell=choice["tell"])
+                    await engine.choose(fresh, choice["tools"])
                 made = await engine.fork(conversation, fresh, folder=folder, working_dir=folder_of(account, fresh), hooks=hooks(without),
                                          files=None if project else folder_of(account, fresh),
                                          agent=lambda theirs: with_model(theirs, agent_of(without)), event=cut)
@@ -1508,6 +1548,54 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
         if keeper is not None and not project:
             keeper.later(account.id, copies_of(fresh), folder_of(account, fresh))
         return _json(201, {"id": fresh, "files": "project" if project else "copied", "left": made["left"]})
+
+    async def tools_in(account: Account, conversation, project=None) -> tuple[list[dict], list[str]]:
+        """What a conversation can have and has now (komet/hub/tools.py); for none yet, what a new one in `project` begins with."""
+        if conversation is None:
+            row = await asyncio.to_thread(conversations.project, account.id, project) if project else None
+            rows = tools.offered(browser=browser, without=setting.taken(row))
+        else:
+            await owned(account, conversation)
+            given = await asyncio.to_thread(conversations.given, conversation)
+            choice = await asyncio.to_thread(conversations.chosen, conversation)  # none: it is from before tools could be chosen in it
+            rows = tools.offered(browser=browser, without=given["without"] if given else (), have=choice["tools"] if choice else ("web", "browser"))
+        return rows, [row["id"] for row in rows if row["on"]]
+
+    @hub.get("/api/chat-tools")
+    async def chat_tools(request: Request, conversation: str | None = None, project: str | None = None):
+        account = await account_of(request, change=False, quiet=True)
+        if tools is None:
+            return _json(200, {"tools": [], "none": True})
+        rows, _ = await tools_in(account, conversation, project)
+        return _json(200, {"tools": rows, "settings": account.is_admin})
+
+    @hub.post("/api/conversations/{conversation}/tools")
+    async def choose_tools(conversation: str, request: Request):
+        """{"tools": [ids]}: what the conversation has from its next message on."""
+        account = await account_of(request, change=True)
+        if tools is None:
+            raise _Refused(404, "This KOMET takes no added tools.")
+        row = await owned(account, conversation)
+        wanted = (await body_of(request)).get("tools")
+        if row["state"] != "ready":
+            raise _Refused(409, "That conversation did not start.")
+        async with gate_of(conversation):
+            await settled(account, conversation, events_of(account, conversation), "change its tools")
+            rows, had = await tools_in(account, conversation)
+            try:
+                have = tools.pick(wanted, rows, had)
+            except ToolRefused as exc:
+                raise _Refused(409, str(exc)) from None
+            if have != had:
+                if await asyncio.to_thread(conversations.chosen, conversation) is None:
+                    config = ((await engine.info(conversation)).get("agent") or {}).get("mcp_config") or {}
+                    folder = str(((config.get("web") or {}).get("args") or ["", ""])[1])
+                    if "tools" not in config and not folder.endswith("/" + conversation):
+                        raise _Refused(409, "This conversation began before its tools could be chosen. Start a new one to choose them.")
+                await engine.choose(conversation, have)
+                await engine.reload(conversation)
+                await asyncio.to_thread(conversations.choose, conversation, have, tell=True)
+            return _json(200, {"tools": [{**one, "on": one["id"] in have} for one in rows]})
 
     @hub.post("/api/conversations/{conversation}/move")
     async def move_chat(conversation: str, request: Request):
@@ -2442,6 +2530,8 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
                 if not exc.missing:  # the engine never had it or has lost it: the hub's own row still goes
                     raise
             folder = folder_of(account, conversation)
+            if tools is not None and await asyncio.to_thread(conversations.chosen, conversation):
+                await engine.unchoose(conversation)
             await asyncio.to_thread(conversations.remove, conversation)
             if tasks is not None:  # which of its messages were a task's: gone with it
                 await asyncio.to_thread(tasks.forget_conversation, conversation)

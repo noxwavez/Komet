@@ -7,7 +7,10 @@ context, the model answers with nothing, and the conversation ends stuck.
 """
 from __future__ import annotations
 
-from .engine import BROWSER_PROFILE, web_tools
+from datetime import datetime
+
+from . import when
+from .engine import BROWSER_PROFILE, WEB, added_tools, web_tools
 
 TOOLS = ("terminal", "file_editor")
 OWN_MODEL = "komet-gemma-"
@@ -170,6 +173,17 @@ def with_brain(agent: dict, where: str) -> dict:
     return {**agent, "tools": given}
 
 
+def in_zone(agent: dict, zone: str) -> dict:
+    """The same agent, told the date and time where the person is, with a terminal whose clock agrees. The engine's container
+    keeps UTC (its records are in it), so without this "tomorrow" is a day off every evening in America."""
+    now = datetime.now(when.zone(zone))
+    env = {"TZ": zone}
+    given = [{**tool, "params": {**tool.get("params", {}), "env": {**tool.get("params", {}).get("env", {}), **env}}}
+             if tool["name"] == "terminal" else tool for tool in agent["tools"]]
+    told = {**(agent.get("agent_context") or {}), "current_datetime": f"{now:%A, %Y-%m-%d %H:%M} ({zone})"}
+    return {**agent, "tools": given, "agent_context": told}
+
+
 def limits(context: int) -> dict:
     """How a context of this many tokens is shared out. The figures are the model's tokens, counted roughly by the engine."""
     if not isinstance(context, int) or isinstance(context, bool) or not 16_384 <= context <= 1_048_576:
@@ -182,7 +196,7 @@ def limits(context: int) -> dict:
 
 def agent_spec(*, model: str, model_url: str, context: int = 32768, internet: bool = False, stream: bool = False,
                browser: bool = False, team: str = "", tasks: bool = False, without=(),
-               temperature: float | None = None) -> dict:
+               temperature: float | None = None, added: tuple[tuple[str, str], ...] | None = None) -> dict:
     """The agent the engine is asked to run for one conversation. With `stream` the model sends its words as it writes
     them and the engine passes them on over its event socket (komet/hub/live.py); the summariser never does.
 
@@ -190,7 +204,9 @@ def agent_spec(*, model: str, model_url: str, context: int = 32768, internet: bo
     sub-agent it starts itself) is never among them and no agent definitions are sent: such a sub-agent runs none
     of the hooks, so KOMET's guard would not see its steps (komet/hub/team.py).
 
-    `without` is what the conversation's project does without (komet/hub/projects.py `taken`). It only takes away."""
+    `without` is what the conversation's project does without (komet/hub/projects.py `taken`). It only takes away.
+    `added`: (id, title) of each tool the conversation begins with, KOMET's own web tools among them as "web" (komet/hub/tools.py);
+    None for a specialist and a hub without such tools: the web tools alone."""
     internet = internet and "internet" not in without
     browser, team = browser and "browser" not in without, "" if "team" in without else team
     room = limits(context)
@@ -203,8 +219,13 @@ def agent_spec(*, model: str, model_url: str, context: int = 32768, internet: bo
     agent_llm = {**llm, **({"stream": True} if stream else {}), **({} if temperature is None else {"temperature": temperature})}
     return {
         "kind": "Agent", "llm": agent_llm, "tools": tools(browser, without),
-        "persona": persona(internet, browser, team, tasks) + "\n" + told_model(model),
+        "persona": persona(internet, browser, team, tasks) + "\n" + told_model(model)
+        + ("\n* The person added these tools for you: " + ", ".join(title for one, title in added
+                                                                    if one != WEB) + ". Use one when it fits what is asked."
+           if any(one != WEB for one, _ in added or ()) else ""),
         "condenser": {"kind": "LLMSummarizingCondenser", "llm": {**llm, "usage_id": "condenser"},
                       "max_tokens": room["summarize_at"], "keep_first": 2},
-        **({"mcp_config": web_tools()} if internet else {}),
+        # one program or the other, never both: with two the engine puts each one's name before its tools ("web_web_search")
+        **({"mcp_config": added_tools([one for one, _ in added], internet)} if added is not None else
+           {"mcp_config": web_tools()} if internet else {}),
     }

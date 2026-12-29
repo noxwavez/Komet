@@ -1,7 +1,10 @@
 """What the engine is asked to run: KOMET's persona, the model, and how its fixed context is shared out."""
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import pytest
 
-from komet.hub.agent import OFFLINE, ONLINE, PERSONA, TOOLS, agent_spec, limits, persona
+from komet.hub.agent import OFFLINE, ONLINE, PERSONA, TOOLS, agent_spec, in_zone, limits, persona
 
 
 def test_the_context_is_shared_out_so_that_an_answer_and_a_tool_result_always_fit():
@@ -76,3 +79,12 @@ def test_komet_searches_with_its_own_command_and_leaves_a_captcha_alone():
     assert "bing.com" not in persona(True)  # without the browser: the commands alone
     for without in (persona(False, browser=True), persona()):  # no way out: nothing about searching
         assert "web_search" not in without and "web_pictures" not in without and "bing.com" not in without
+
+
+def test_komet_is_told_the_time_where_the_person_is():
+    agent = {"tools": [{"name": "terminal", "params": {"env": {"A": "1"}}}, {"name": "file_editor"}], "agent_context": {"system_message_suffix": "S"}}
+    told = in_zone(agent, "Pacific/Kiritimati")
+    assert told["tools"] == [{"name": "terminal", "params": {"env": {"A": "1", "TZ": "Pacific/Kiritimati"}}}, {"name": "file_editor"}]
+    here = datetime.now(ZoneInfo("Pacific/Kiritimati"))
+    assert told["agent_context"]["system_message_suffix"] == "S" and told["agent_context"]["current_datetime"].endswith("(Pacific/Kiritimati)")
+    assert f"{here:%A, %Y-%m-%d}" in told["agent_context"]["current_datetime"] and "TZ" not in agent["tools"][0]["params"]["env"]

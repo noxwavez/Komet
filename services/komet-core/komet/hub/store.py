@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS cuts (
 CREATE TABLE IF NOT EXISTS looks (
   conversation TEXT NOT NULL, id TEXT NOT NULL, turn TEXT NOT NULL, state TEXT NOT NULL, noted TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (conversation, id));
+CREATE TABLE IF NOT EXISTS chosen (
+  conversation TEXT PRIMARY KEY, tools TEXT NOT NULL, tell INTEGER NOT NULL DEFAULT 0);
 """
 _HANDOFF = ("step", "parent", "account", "folder", "who", "task", "turn", "child", "state", "why", "noted", "told")
 TITLE = 80
@@ -252,6 +254,23 @@ class ConversationStore:
             self._db.execute("DELETE FROM moves WHERE conversation=?", (conversation,))
             self._db.execute("DELETE FROM cuts WHERE conversation=?", (conversation,))
             self._db.execute("DELETE FROM looks WHERE conversation=?", (conversation,))
+            self._db.execute("DELETE FROM chosen WHERE conversation=?", (conversation,))
+
+    # the tools of a conversation (komet/hub/tools.py). `tell`: KOMET is told with the next message that they changed.
+    def choose(self, conversation: str, tools, *, tell: bool = False) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO chosen (conversation, tools, tell) SELECT id, ?, ? FROM conversations WHERE id=? "
+                             "ON CONFLICT(conversation) DO UPDATE SET tools=excluded.tools, tell=excluded.tell", (",".join(tools), int(tell),
+                                                                                                                  conversation))
+
+    def chosen(self, conversation: str) -> dict | None:
+        with self._lock:
+            row = self._db.execute("SELECT tools, tell FROM chosen WHERE conversation=?", (conversation,)).fetchone()
+        return {"tools": [one for one in row[0].split(",") if one], "tell": bool(row[1])} if row else None
+
+    def choice_told(self, conversation: str) -> None:
+        with self._lock:
+            self._db.execute("UPDATE chosen SET tell=0 WHERE conversation=?", (conversation,))
 
     # second looks (komet/hub/second.py): `id` is the id of the request for one, `turn` the person's message it is about.
     # "watch": to be decided when that turn ends; "sending", then "sent", "failed" or "uncertain". One that is not to be is dropped.

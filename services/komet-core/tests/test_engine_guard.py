@@ -38,6 +38,7 @@ def test_ordinary_work_is_let_through(text):
 
 @pytest.mark.parametrize("text,reason", [
     ("rm -rf /workspace/hub", "DELETE"), ("rm -rf ..", "DELETE"),
+    ("python3 -c \"open(chr(47)+'workspace/.komet-tools/github/tool.json')\"", "KEPT"),
     ("rm -rf ../other-conversation", "DELETE"), ("ls ..", "OTHER"), ("cd .. && ls", "OTHER"),
     ("cat /workspace/hub/acct2/x/secret.txt", "OTHER"), ("cp -r /workspace/conversations .", "OTHER"), ("ls /workspace", "OTHER"),
     ("cd /workspace && rm -rf hub", "OTHER"), ("echo x > ../leak.txt", "OTHER"), ("echo x >../leak.txt", "OTHER"),
@@ -194,3 +195,14 @@ def test_a_search_page_that_keeps_the_browser_out_is_answered_with_komets_own_se
     monkeypatch.setattr(guard, "browser_turn", lambda own: None)
     said = guard.decide({"tool_name": "browser_navigate", "tool_input": {"url": url}, "working_dir": OWN})
     assert said == (guard.SEARCH if stopped else None)
+
+
+def test_a_browser_the_person_turned_off_stays_shut_in_that_conversation(monkeypatch, tmp_path):
+    monkeypatch.setattr(guard, "CHATS", str(tmp_path))
+    monkeypatch.setattr(guard, "browser_turn", lambda own: None)
+    step = {"working_dir": OWN, "tool_name": "browser_navigate", "tool_input": {"url": "https://example.org"}, "session_id": "0A1B-2c3d".lower()}
+    assert guard.decide(step) is None
+    (tmp_path / "0a1b2c3d.json").write_text('{"tools": ["web"]}')
+    assert guard.decide(step) == guard.NO_BROWSER
+    (tmp_path / "0a1b2c3d.json").write_text('{"tools": ["web", "browser"]}')
+    assert guard.decide(step) is None

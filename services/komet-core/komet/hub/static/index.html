@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="hub.css">
 <script src="brain.js" defer></script>
 <script src="more.js" defer></script>
+<script src="tools.js" defer></script>
 <script src="project.js" defer></script>
 <script src="hub.js" defer></script>
 </head>
@@ -93,6 +94,9 @@
           <button id="attach" type="button" class="icon" title="Give KOMET files (up to 50 MB each)" aria-label="Add files">
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M13 7.5l-5.2 5.2a3 3 0 01-4.3-4.3l5.6-5.6a2 2 0 012.9 2.9L6.5 11.2a1 1 0 01-1.5-1.5l4.8-4.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <input id="pick" type="file" multiple hidden>
+          <button id="plus" type="button" class="icon" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-tools" title="Tools in this conversation" aria-label="Tools in this conversation">
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+          <div id="chat-tools" role="menu" aria-label="Tools in this conversation" hidden></div>
           <span id="in-project" hidden></span>
           <span class="gap"></span>
           <button id="mic" type="button" class="icon" hidden aria-pressed="false" aria-label="Dictate" title="Speak your message: press, talk, press again. The words go into the box.">
@@ -224,6 +228,14 @@
     </section>
   </aside>
 </div>
+<dialog id="tool-dialog" aria-labelledby="tool-title">
+  <form id="tool-form">
+    <h2 id="tool-title"></h2>
+    <div id="tool-body"></div>
+    <p id="tool-says" class="warn" role="alert"></p>
+    <div class="row"><button type="button" id="tool-cancel">Cancel</button><button type="submit" id="tool-go" class="go">Add it</button></div>
+  </form>
+</dialog>
 <dialog id="settings" aria-labelledby="settings-title">
   <div class="dialog-head"><h2 id="settings-title">Settings</h2><button type="button" id="settings-close" aria-label="Close">×</button></div>
   <div id="settings-body">
@@ -235,14 +247,16 @@
       <button type="button" data-part="files">Files</button>
       <button type="button" data-part="account">Account</button>
       <button type="button" data-part="switches">Switches</button>
+      <button type="button" data-part="tools" id="nav-tools" hidden>Tools</button>
       <button type="button" data-part="advanced" id="nav-advanced" hidden>Advanced</button>
       <button type="button" data-part="system">System</button>
       <button type="button" data-part="shortcuts">Shortcuts</button>
       <button type="button" data-part="support">Support</button>
       <button type="button" data-part="remove" id="nav-remove" hidden>Delete everything</button>
+      <button type="button" data-part="update" id="nav-update" hidden>Update KOMET</button>
     </nav>
     <div id="settings-parts">
-      <section data-part="general">
+      <section class="group" data-part="general">
         <label class="row" for="set-work"><span>Work panel<small>The terminal and the files beside the conversation.</small></span>
           <select id="set-work" data-key="work"><option value="auto">Opens when KOMET works</option><option value="open">Always open</option><option value="closed">Closed until I open it</option></select></label>
         <label class="row" for="set-steps"><span>Steps in the conversation<small>What KOMET did before it answered.</small></span>
@@ -257,7 +271,7 @@
           <input type="checkbox" id="set-tasks-auto"></label>
         <div class="row"><span>The welcome<small>What KOMET is and what to try, in four short cards.</small></span><button type="button" id="welcome-again">Show the welcome again</button></div>
       </section>
-      <section data-part="look" hidden>
+      <section class="group" data-part="look" hidden>
         <div class="field"><span id="look-theme">Theme</span><div class="tiles" data-pick="theme" role="radiogroup" aria-labelledby="look-theme"></div></div>
         <div class="field"><span id="look-accent">Accent color</span><div class="dots" data-pick="accent" role="radiogroup" aria-labelledby="look-accent"></div></div>
         <div class="field"><span id="look-orb">Moving figure</span><div class="tiles" data-pick="orb" role="radiogroup" aria-labelledby="look-orb"></div></div>
@@ -279,7 +293,7 @@
           <select id="set-code" data-key="code"><option value="folded">Folded, with a button to show it</option><option value="open">Shown in full</option></select></label>
         <div class="row"><span>Start over<small>Back to the look KOMET came with. Your words under Personal stay.</small></span><button type="button" id="look-reset">Reset the look</button></div>
       </section>
-      <section data-part="personal" hidden>
+      <section class="group" data-part="personal" hidden>
         <label class="row" for="set-called"><span>What KOMET calls you<small>Used in the greeting and when it speaks to you.</small></span>
           <input type="text" id="set-called" data-words="called" maxlength="40" autocomplete="off"></label>
         <label class="row" for="set-greeting"><span>Opening line<small>Above the message box. Empty: "What should KOMET do?"</small></span>
@@ -292,7 +306,7 @@
           <textarea id="set-about" data-words="about" rows="5" maxlength="1500"></textarea></label>
         <p>These hold for conversations you begin afterwards. They stay on this computer.</p>
       </section>
-      <section data-part="dictation" hidden>
+      <section class="group" data-part="dictation" hidden>
         <p id="listen-none" hidden>This computer has no dictation service running, so there is no microphone in the message box.</p>
         <div id="listen-here">
           <label class="row" for="set-dictate"><span>Dictation button<small>The microphone in the message box.</small></span>
@@ -304,12 +318,15 @@
         </div>
       </section>
       <section data-part="files" hidden>
+        <div class="group">
         <p id="life-now">Looking at the files of your conversations…</p>
         <label class="row" for="life"><span>Files in conversations<small>How long a file stays after it was last changed.</small></span>
           <select id="life" disabled><option value="keep">Keep them</option><option value="48h">Delete after 48 hours</option><option value="7d">Delete after 7 days</option><option value="30d">Delete after 30 days</option></select></label>
         <div class="row"><span>Flush<small>Deletes the files of all your conversations at once. KOMET asks first.</small></span><button type="button" id="flush" class="danger" disabled>Flush files now</button></div>
         <p id="life-note" role="status"></p>
         <div class="row"><span>Saved files<small>The files you opened or saved from KOMET's window. KOMET works on its own copies, which are not in this folder.</small><small class="path" id="outputs-path"></small><small id="outputs-note" role="status"></small></span><button type="button" id="outputs-open" hidden></button></div>
+        </div>
+        <div class="group">
         <h3>What goes and what stays</h3>
         <ul class="plain">
           <li>Files of projects are never deleted by either of these.</li>
@@ -319,12 +336,15 @@
           <li>A conversation KOMET is working in is left alone until it has finished.</li>
           <li>With a time chosen, Files shows when each file goes, and Keep beside it exempts it. A stretch with the computer switched off counts for 12 hours at most.</li>
         </ul>
+        </div>
       </section>
       <section data-part="account" hidden>
+        <div class="group">
         <div class="row"><span>Signed in as</span><strong id="who"></strong></div>
         <div class="row"><span>Kind of account</span><span id="who-role"></span></div>
         <p>Your settings, projects, conversations and memory belong to this account and stay on this computer.</p>
         <p id="pw-remote" hidden>You are looking at KOMET from another device. The password is changed at the computer KOMET runs on.</p>
+        </div>
         <form id="password-form">
           <h3>Change the password</h3>
           <p>Changing it signs this account out everywhere, this window too. You sign in again with the new one.</p>
@@ -336,14 +356,14 @@
             <input type="password" id="pw-again" autocomplete="new-password" maxlength="256" required></label>
           <div class="row"><span id="pw-note" role="status"></span><button type="submit" id="pw-go">Change password</button></div>
         </form>
-        <div id="sign-ins">
+        <div id="sign-ins" class="group">
           <h3>Where this account is signed in</h3>
           <p>Each line is a browser or a terminal that is signed in. Those marked remote came from another device, through remote access.</p>
           <ul id="sign-ins-list"></ul>
           <div class="row"><span id="sign-ins-note" role="status"></span><button type="button" id="sign-ins-end" hidden>End remote sign-ins</button></div>
         </div>
       </section>
-      <section data-part="switches" hidden>
+      <section class="group" data-part="switches" hidden>
         <p>These belong to this computer's KOMET and hold for every account. A change restarts KOMET, which takes from a few seconds to about a minute.</p>
         <p id="switches-why" hidden></p>
         <label class="row" for="sw-internet"><span>Internet<small>KOMET can read public web pages and fetch from them.</small></span>
@@ -366,6 +386,7 @@
       <section data-part="advanced" id="advanced" hidden>
         <p>These belong to this computer's KOMET and hold for every account.</p>
         <p id="advanced-why" hidden></p>
+        <div class="group">
         <h3>Models</h3>
         <ul id="models" aria-label="Models on this computer"></ul>
         <p id="models-far" hidden>Models are fetched, chosen and removed at the computer KOMET runs on.</p>
@@ -382,6 +403,8 @@
           <p id="download-warn"></p>
           <div id="download-acts" class="acts"></div>
         </div>
+        </div>
+        <div class="group">
         <h3>How it works</h3>
         <label class="row" for="sw-context"><span>Reads at a time<small>How much of a conversation the model has before it. Larger is slower. KOMET restarts. Default: 128K, or the most the model can.</small></span>
           <select id="sw-context" data-switch="context"><option value="32k">32K</option><option value="64k">64K</option><option value="128k">128K</option><option value="256k">256K</option></select></label>
@@ -393,9 +416,10 @@
           <select id="adv-creativity" data-tune="creativity"><option value="model">As the model came</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
         <div class="row"><span id="advanced-note" role="status"></span><button type="button" id="advanced-reset">Back to the defaults</button></div>
         <p id="advanced-switch" role="status"></p>
+        </div>
       </section>
       <section data-part="system" hidden>
-        <div id="health-part" aria-labelledby="health-title">
+        <div id="health-part" class="group" aria-labelledby="health-title">
           <h3 id="health-title">Health</h3>
           <p id="health-says" role="status">Looking…</p>
           <ul id="health-lines"></ul>
@@ -417,15 +441,15 @@
           <dt>Load</dt><dd id="sys-load">–</dd>
         </dl>
         <div class="row"><span>KOMET's folder<small>Your conversations, saved files, models and backups.</small><small class="path" id="home-path"></small><small id="home-note" role="status"></small></span><button type="button" id="home-open" hidden></button></div>
-        <div id="about-part">
+        <div id="about-part" class="group">
           <h3>About</h3>
           <p>KOMET stands for Knowledge Orchestration, Models, Embeddings and Tools.</p>
           <p id="about-version">–</p>
-          <p id="about-update" hidden>To update, type this in a terminal on this computer: <code>~/Komet/app/scripts/hub/komet-hub.sh update</code></p>
+          <p id="about-update" hidden>To update, choose Update KOMET in this menu, or type this in a terminal on this computer: <code>~/Komet/app/scripts/hub/komet-hub.sh update</code></p>
           <p>KOMET does not look for new versions by itself.</p>
         </div>
       </section>
-      <section data-part="shortcuts" hidden>
+      <section class="group" data-part="shortcuts" hidden>
         <h3 id="keys-title">Keyboard shortcuts</h3>
         <dl id="keys" aria-labelledby="keys-title">
           <div><dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Find a conversation, a project or an action</dd></div>
@@ -438,19 +462,74 @@
         <p>No shortcut is a plain letter, so none takes a key from what you type. On a Mac the Command key works in place of Ctrl.</p>
       </section>
       <section data-part="support" id="support" hidden>
+        <div class="group">
         <h3>When something is wrong</h3>
         <p>The guide goes through what can go wrong and what to do. Both links open a page on the internet; KOMET sends nothing along.</p>
         <ul class="plain">
           <li><a href="https://github.com/noxwavez/Komet/blob/main/docs/TROUBLESHOOTING.md" target="_blank" rel="noreferrer">Troubleshooting guide</a></li>
           <li><a href="https://github.com/noxwavez/Komet/issues" target="_blank" rel="noreferrer">Report a problem</a></li>
         </ul>
+        </div>
+        <div class="group">
         <h3>Health</h3>
         <p id="support-says" role="status"></p>
         <ul id="support-lines"></ul>
+        </div>
+        <div class="group">
         <h3>Details for support</h3>
         <p>This is all that is copied. It has no names, folders, addresses, keys or conversations. Paste it into your report yourself.</p>
         <pre id="support-text" tabindex="0" aria-label="Details for support"></pre>
         <div class="row"><span id="support-note" role="status"></span><button type="button" id="support-copy" disabled>Copy details for support</button></div>
+        </div>
+      </section>
+      <section data-part="tools" id="tools" hidden>
+        <p>Tools let KOMET do more: look in more places, or work with a service you use. They connect by MCP, the common way to give an AI tools. Default ones are on in every new conversation. The others you turn on where you need them, with the plus beside the message box.</p>
+        <p id="tools-far" class="warn" hidden>Tools are added and changed at the computer KOMET runs on.</p>
+        <p id="tools-offline" class="warn" hidden>KOMET's internet is off. Turn it on under Switches to find and add tools.</p>
+        <p id="tools-note" role="status"></p>
+        <div class="group">
+        <h3>Your tools</h3>
+        <p id="tools-none">None yet. Install one from the list below. When KOMET's internet is on, it fetches a few default ones by itself.</p>
+        <ul id="tools-mine" class="tool-list" aria-label="Your tools"></ul>
+        <div id="tools-room" hidden><progress id="tools-bar" max="100" value="0" aria-labelledby="tools-room-says"></progress><small id="tools-room-says"></small></div>
+        </div>
+        <div id="tools-more">
+        <form id="tools-search" class="group"><label for="tools-words"><h3>Find a tool</h3></label>
+          <div class="row"><input type="search" id="tools-words" minlength="3" maxlength="60" placeholder="What for? Like weather, calendar or maps" autocomplete="off" required><button type="submit" id="tools-look">Search</button></div></form>
+        <div id="tools-found-part" class="group" hidden>
+          <div class="row"><small id="tools-found-says"></small><button type="button" id="tools-found-close" aria-label="Close the results">Close</button></div>
+          <ul id="tools-found" class="tool-list" aria-label="Tools found"></ul>
+        </div>
+        <div id="tools-free-part" class="group"><h3>Tried with KOMET</h3><small>Free, and no account is needed.</small><ul id="tools-free" class="tool-list" aria-label="Tried with KOMET"></ul></div>
+        <div id="tools-keyed-part" class="group"><h3>Connect a service</h3><small>With a key from your own account there.</small><ul id="tools-keyed" class="tool-list" aria-label="Services to connect"></ul></div>
+        <details><summary>Add one by hand</summary>
+          <form id="tools-by-hand"><label for="tools-hand">Paste what the tool's instructions give: an address, a command that begins with npx or uvx, or the block of JSON for "mcpServers".</label>
+            <textarea id="tools-hand" rows="4" maxlength="4000" spellcheck="false" autocomplete="off" placeholder="https://mcp.example.com/mcp" required></textarea>
+            <div class="row"><span></span><button type="submit" id="tools-hand-go">Next</button></div></form></details>
+        <details open><summary>Tips, so that KOMET stays quick and right</summary>
+          <ul>
+            <li><b>Few is better.</b> The model reads every action that is on before each answer. Three to five tools with a handful of actions each work well.</li>
+            <li><b>No two for the same thing.</b> With two weather tools the model wavers between them.</li>
+            <li><b>Say its name</b> when KOMET does not use it: "Look it up with Wikipedia."</li>
+            <li><b>Begin with what only reads.</b> Under Customize, actions marked "Can change things" may send, edit or delete something. Turn on only those you want.</li>
+            <li><b>Small keys.</b> Give a key only the rights the tool needs. You can end it at the service at any time.</li>
+            <li><b>If one fails,</b> KOMET goes on without it. Each tool has a time limit and runs apart, so it cannot stop KOMET.</li>
+            <li><b>The plus beside the message box</b> turns tools on and off for one conversation. Default ones are on until you turn them off there.</li>
+          </ul>
+          <p>Not possible yet: services that only offer a sign-in window instead of a key, and tools that come as a Docker container.</p></details>
+        </div>
+      </section>
+      <section class="group" data-part="update" id="update" hidden>
+        <h3>Update KOMET</h3>
+        <p id="update-now"></p>
+        <p id="update-why" hidden></p>
+        <button type="button" id="update-look" disabled>Look for an update</button>
+        <p id="update-note" role="status"></p>
+        <div id="update-found" hidden>
+          <b id="update-title"></b>
+          <div id="update-notes"></div>
+          <div class="row"><a id="update-page" target="_blank" rel="noopener noreferrer">Read it on GitHub</a><button type="button" id="update-go" class="go" disabled>Update now</button></div>
+        </div>
       </section>
       <section data-part="remove" hidden>
         <div id="remove-part">

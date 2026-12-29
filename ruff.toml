@@ -8,3 +8,5 @@ ignore = ["S101", "S603", "S607", "S104", "B008"]
 
 [lint.per-file-ignores]
 "**/tests/*" = ["S", "B"]
+"scripts/hub/komet_switch.py" = ["S310"]   # it asks GitHub at an address written there
+"services/komet-engine/toolbox.py" = ["S108", "S310"]   # its job is to reach a tool's address, which it checks to be https; /tmp is its own

@@ -5,6 +5,7 @@ images in a file. What it cannot show is Docker itself, real file owners, a real
 at in a Docker inside a container."""
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -506,6 +507,7 @@ def test_both_sides_and_the_page_have_the_same_words():
     assert tuple(REMOVAL) == tuple(computer.REMOVAL) and "remove" not in CHOICES
     static = REPO / "services/komet-core/komet/hub/static"
     page, script = (static / "index.html").read_text(encoding="utf-8"), (static / "hub.js").read_text(encoding="utf-8")
-    assert '<button type="button" data-part="remove" id="nav-remove" hidden>Delete everything</button>\n    </nav>' in page   # the last one
+    last = page[page.index('id="nav-remove"'):page.index("</nav>", page.index('id="nav-remove"'))]
+    assert last.startswith('id="nav-remove" hidden>Delete everything</button>') and re.findall(r'data-part="(\w+)"', last) == ["update"]
     assert '<input type="checkbox" id="remove-keep"> First keep my saved files and backups' in page   # not ticked
     assert '"DELETE KOMET"' in script and "Type DELETE KOMET" in page and "remove-everything" in script

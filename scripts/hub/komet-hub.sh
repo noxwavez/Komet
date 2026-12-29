@@ -31,6 +31,7 @@
 #                                    with the komet command and the menu entry pointing at it
 #   komet-hub.sh update [version]    move the installed copy to the newest main (or a commit or tag) and restart;
 #                                    if the new version does not start, the old one is put back and started
+#   komet-hub.sh update release      the same, to the newest release: what Settings, "Update KOMET" does
 #   komet-hub.sh back                return to the version before the last install, update or back
 #   komet-hub.sh backup [folder]     copy everything of yours (accounts, conversations, files, memory, settings, secrets) into
 #                                    a new folder there, or under KOMET_HOME/backups; KOMET is stopped while it is copied.
@@ -874,7 +875,13 @@ case "$command" in
     untouched
     git -C "$APP" remote get-url origin >/dev/null 2>&1 || die "this install has nowhere to fetch from; run install from a newer checkout instead"
     git -C "$APP" fetch -q --tags origin '+refs/heads/*:refs/remotes/origin/*' || die "could not fetch from where KOMET came from; nothing was changed"
-    new="$(git -C "$APP" rev-parse --verify -q "${1:-origin/main}^{commit}")" || die "no such version: ${1:-origin/main}"
+    want="${1:-origin/main}"
+    if [ "$want" = release ]; then   # the newest release, never an older state than the one here
+      want="$(git -C "$APP" tag -l 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)" || true
+      [ -n "$want" ] || die "there is no release to update to"
+      if git -C "$APP" merge-base --is-ancestor "$want^{commit}" HEAD; then say "KOMET is at $want or later already: nothing newer."; exit 0; fi
+    fi
+    new="$(git -C "$APP" rev-parse --verify -q "$want^{commit}")" || die "no such version: $want"
     [ "$(git -C "$APP" rev-parse HEAD)" != "$new" ] || { say "KOMET is at $(short "$new") already: nothing newer."; exit 0; }
     move_to "$new" ;;
   back)

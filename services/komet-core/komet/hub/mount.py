@@ -31,6 +31,7 @@ from .store import ConversationStore
 from .switches import Switches
 from .system import make_system
 from .tasks import TaskStore
+from .tools import Tools
 from .warm import Warm
 from .words import Words
 
@@ -64,15 +65,16 @@ def build_hub(*, enabled=None, env=None, data=None):
     loaded = env.get("KOMET_HUB_LOADED") or "-1"  # as Ollama takes it: -1 is always
     keep = -1 if loaded == "-1" else loaded
     advanced = Advanced(folder / "settings.sqlite")
+    context, internet = int(env.get("KOMET_HUB_CONTEXT", "131072")), env.get("KOMET_HUB_INTERNET") == "1"
     return create_hub(
         accounts=AccountStore(folder / "accounts.sqlite"), conversations=ConversationStore(folder / "conversations.sqlite"),
         engine=engine, origin=env.get("KOMET_HUB_ORIGINS", f"http://localhost:{port},http://127.0.0.1:{port}"),
         model=model, model_url=ollama.rstrip("/") + "/v1",
-        context=int(env.get("KOMET_HUB_CONTEXT", "131072")),
+        context=context, tools=Tools(engine, advanced, context=context, internet=internet, zone=env.get("KOMET_HUB_TZ") or "UTC"),
         system=make_system(ollama), prefix=PREFIX, keeper=Keeper(folder / "keep", engine), memory=MemoryStore(folder / "memory.sqlite"),
         warm=Warm(ollama, model, keep=keep), advanced=advanced, loaded="always" if keep == -1 else loaded, computer=partial(computer, said),
         models=Models(ollama, base=env.get("KOMET_HUB_MODEL_BASE") or own, own=own, notes=advanced, computer=partial(computer, said), folder=folder),
-        internet=env.get("KOMET_HUB_INTERNET") == "1",
+        internet=internet,
         home=env.get("KOMET_HUB_HOME") or None,  # where KOMET's folder is, for Settings to show
         browser=env.get("KOMET_HUB_BROWSER") == "1",  # the owner turned the agent's browser on (komet-hub.sh browser on)
         remote=remote,  # the owner turned remote access on (komet-hub.sh remote on)

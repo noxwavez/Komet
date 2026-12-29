@@ -228,7 +228,10 @@ def view(event) -> list[dict]:
             words = next((value for value in given.values() if isinstance(value, str)), "")
             out.append(_item(event, "tool", _clip(WEB_LINES[tool] + " ".join(words.split()), LINE), **_step(event)))
         else:
-            out.append(_item(event, "tool", _clip(str(tool or "tool"), LINE), **_step(event)))
+            given = action.get("data") if isinstance(action.get("data"), dict) else {}  # a tool the person added (komet/hub/tools.py)
+            words = next((value for value in given.values() if isinstance(value, str) and value.strip()), "")
+            line = str(tool or "tool") + (": " + " ".join(words.split()) if words else "")
+            out.append(_item(event, "tool", _clip(line, LINE), **_step(event)))
         return out
     if kind == "ObservationEvent":
         observation, tool = event.get("observation"), event.get("tool_name")

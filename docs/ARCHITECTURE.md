@@ -55,6 +55,9 @@ your browser, KOMET's window, the komet command, your phone (optional)
   conversation. Turn it on when you need it.
 - **The browser** has none of your sign-ins, cannot read this computer's files, and serves one conversation at a time.
   It is cleared before another conversation gets it.
+- **Added tools.** Settings, Tools adds tools over the Model Context Protocol. `services/komet-engine/toolbox.py` fetches a package without
+  running its install scripts and starts it shut in with Landlock: it sees its own folder and the folder of the conversation, and no key, no
+  other conversation and no port of KOMET. Its own words and answers reach the model, so a tool is somebody else's program all the same.
 - **Switches in Settings.** The page itself runs nothing. It leaves a request in a file, and a small service of your own user
   (`scripts/hub/komet_switch.py`) compares it with a fixed list. Turning on the internet or the browser, and deleting KOMET,
   is asked again on the computer's own screen. Press Allow only for what you have just asked for.

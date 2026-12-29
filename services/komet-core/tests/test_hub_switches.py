@@ -2,6 +2,7 @@
 import json
 import os
 import stat
+import subprocess
 import sys
 
 import pytest
@@ -13,7 +14,7 @@ from test_hub_remote import NAME, REMOTE
 from komet.hub.accounts import AccountStore
 from komet.hub.app import create_hub
 from komet.hub.door import RemoteDoor
-from komet.hub.switches import CHOICES, WIDER, Switches
+from komet.hub.switches import CHOICES, RELEASE, REMOVAL, WIDER, Switches
 
 sys.path.insert(0, str(REPO / "scripts" / "hub"))
 import komet_switch as computer  # noqa: E402
@@ -312,7 +313,78 @@ def test_where_the_desktop_is_comes_from_systemd_at_the_moment_of_the_question(t
 def test_both_sides_have_the_same_list():
     # `model` is not in the list of either: its values are models, each checked as a name there and against what is here in the gateway
     assert computer.WORDS == CHOICES and set(computer.LINES) == set(computer.NAMES) == {*CHOICES, "model"}
+    assert computer.RELEASE == RELEASE and computer.REMOVAL == REMOVAL
     assert not {"remote", "update", "back", "install", "backup", "restore", "down", "account", "switches"} & set(computer.WORDS)
+
+
+# ---- "Update KOMET" -----------------------------------------------------------------------------------------------
+class Shop:
+    def __init__(self, newer=True):
+        self.newer, self.why = newer, ""
+
+    def look(self):
+        return (None, self.why) if self.why else ({"now": "1.0.2", "latest": "1.1.0", "newer": self.newer, "title": "KOMET 1.1.0",
+                                                   "notes": "**New**", "page": ""}, "")
+
+
+def released(pc):
+    return json.loads((pc.home / "switch" / "said" / "release.json").read_text())
+
+
+def test_the_page_can_have_a_newer_release_looked_up_and_fetched_and_nothing_else(pc):
+    assert pc.want("release", "look")["state"] == "refused"  # a computer's side that has nowhere to look
+    pc.switcher._releases = shop = Shop()
+    assert pc.want("release", "look")["state"] == "done" and pc.ran == [] and released(pc)["latest"] == "1.1.0"
+    ran = []
+    pc.switcher._run = lambda words: (ran.append(words), (pc.code, pc.wrote))[1]
+    last = pc.want("release", "go")
+    assert last["state"] == "done" and "1.1.0" in last["text"] and ran == [["update", "release"]] and released(pc)["newer"] is False
+    pc.code, pc.wrote = 1, "komet-hub: KOMET is working in 1 conversation(s), and this restarts it. Nothing was changed."
+    assert pc.want("release", "go")["state"] == "busy"
+    pc.wrote = "The new version did not start."
+    last = pc.want("release", "go", stop=True)
+    assert last["state"] == "failed" and "one from before is running" in last["text"] and ran[-1] == ["update", "release", "--now"]
+    shop.newer, count = False, len(ran)
+    assert pc.want("release", "go")["text"] == "KOMET is up to date." and len(ran) == count
+    pc.now += 700
+    shop.why = "The place could not be reached."
+    assert pc.want("release", "look")["text"] == shop.why
+    for value in ("v1.0.0", "back", "", None):
+        pc.put({"id": ID, "word": "release", "value": value, "stop": False})
+        assert pc.switcher.once() is False
+
+
+def test_the_newest_release_is_found_by_its_number_where_komet_came_from(tmp_path):
+    source, app = tmp_path / "source", tmp_path / "app"
+
+    def git(folder, *words):
+        return subprocess.run(["git", "-C", str(folder), "-c", "user.name=a", "-c", "user.email=a@b", *words], check=True, capture_output=True,
+                              text=True).stdout.strip()
+    source.mkdir()
+    git(source, "init", "-q", "-b", "main")
+    git(source, "commit", "-q", "--allow-empty", "-m", "one")
+    git(source, "tag", "v1.9.0")
+    subprocess.run(["git", "clone", "-q", str(source), str(app)], check=True)
+    look = computer.Releases(app, fetch=lambda address: pytest.fail("not GitHub")).look
+    assert look()[0]["newer"] is False and look()[0]["now"] == "1.9.0"
+    git(source, "commit", "-q", "--allow-empty", "-m", "two")
+    for tag in ("v1.10.0", "v2-try", "v9.0"):
+        git(source, "tag", tag)
+    found = look()[0]
+    assert (found["now"], found["latest"], found["newer"]) == ("1.9.0", "1.10.0", True)
+    git(app, "checkout", "-q", "v1.10.0")
+    git(app, "commit", "-q", "--allow-empty", "-m", "of its own")
+    assert look()[0]["newer"] is False  # a later state is not taken back to the release
+    asked = []
+    here = computer.Releases(app, fetch=lambda address: (asked.append(address), {"name": "KOMET 1.10", "body": "x" * 9000})[1])
+    real = here._git
+    here._git = lambda *words: "https://github.com/a/b.git" if words[0] == "remote" else "" if words[0] == "fetch" else real(*words)
+    found = here.look()[0]
+    assert asked == ["https://api.github.com/repos/a/b/releases/tags/v1.10.0"]
+    assert found["title"] == "KOMET 1.10" and len(found["notes"]) == computer.NOTES
+    assert found["page"] == "https://github.com/a/b/releases/tag/v1.10.0"
+    git(app, "remote", "remove", "origin")
+    assert computer.Releases(app).look()[0] is None
 
 
 # ---- komet-core's side --------------------------------------------------------------------------------------------
@@ -369,6 +441,29 @@ def test_the_page_reads_that_the_computer_is_asking_and_cannot_ask_for_more_mean
             assert told["here"] and told["last"]["state"] == "asking"
             refused = await client.post("/hub/api/switches", json={"word": "team", "value": "off"}, headers=BROWSER)
             assert refused.status_code == 409 and "computer's screen" in refused.text and asked(page) is None
+
+    run(scenario())
+
+
+def test_an_administrator_here_updates_from_the_page_and_nobody_else(page):
+    async def scenario():
+        async with page.signed("guest@example.org") as guest:
+            assert (await guest.get("/hub/api/release")).json()["may"] is False
+            assert (await guest.post("/hub/api/release", json={"do": "go"}, headers=BROWSER)).status_code == 403
+        async with page.signed() as client:
+            told = (await client.get("/hub/api/release")).json()
+            assert told["may"] and told["here"] and told["release"] is None
+            assert (await client.post("/hub/api/release", json={"do": "v1"}, headers=BROWSER)).status_code == 400
+            answer = await client.post("/hub/api/release", json={"do": "look"}, headers=BROWSER)
+            assert answer.status_code == 202 and asked(page) == {"id": answer.json()["id"], "word": "release", "value": "look", "stop": False}
+            assert (await client.post("/hub/api/release", json={"do": "go"}, headers=BROWSER)).status_code == 409
+            path = page.pc.home / "switch" / "ask" / "request.json"
+            os.utime(path, (page.pc.now, page.pc.now))
+            page.pc.switcher._releases = Shop()
+            assert page.pc.switcher.once()
+            told = (await client.get("/hub/api/release")).json()
+            assert told["last"]["state"] == "done" and told["release"]["latest"] == "1.1.0" and told["release"]["newer"] is True
+            assert (await client.get("/hub/api/switches")).json()["last"] is None  # not one of the switches
 
     run(scenario())
 

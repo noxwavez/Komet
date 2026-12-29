@@ -1383,7 +1383,7 @@ async function submit(event){
   try{
     if(editing)await forkBefore(editing.id,editing.event);  /* opens the fork; what follows sends the message there */
     let held=true;  /* with files, a new conversation is made first and the message follows the files */
-    if(!current){held=chosen.length>0;const made=await call("POST","api/conversations",Object.assign({text:value},held?{send:false}:{},project?{project}:{}));current=made.id;next=0;fresh=true;owners.set(made.id,project);home(false);$("crumb").hidden=!project;$("title").textContent=value.split("\n")[0].slice(0,120);await loadList()}
+    if(!current){held=chosen.length>0;const made=await call("POST","api/conversations",Object.assign({text:value},held?{send:false}:{},project?{project}:{},added.picked()?{tools:added.picked()}:{}));current=made.id;next=0;fresh=true;owners.set(made.id,project);home(false);$("crumb").hidden=!project;$("title").textContent=value.split("\n")[0].slice(0,120);await loadList()}
     if(held){
       while(chosen.length){  /* a file the person would not replace or keep stops the message: it may be about that file */
         if(await upload(current,chosen[0])===null)throw new Error("Nothing was sent: "+chosen[0].name+" was not added. Take it off the message, or send again and choose.");
@@ -1549,7 +1549,7 @@ async function start(){
     await loadSettings();  /* before the page is shown, so it never appears in a look the person did not choose */
     signin.hidden=true;app.hidden=false;$("who").textContent=me.name;$("who-role").textContent=me.role==="admin"?"Administrator":"Member";
     hears=me.listen===true;$("listen-none").hidden=hears;$("listen-here").hidden=!hears;
-    $("nav-advanced").hidden=me.role!=="admin";
+    $("nav-advanced").hidden=$("nav-tools").hidden=me.role!=="admin";$("nav-update").hidden=me.role!=="admin"||me.remote===true;
     $("nav-remove").hidden=me.role!=="admin"||me.remote===true;  /* KOMET refuses it to others whatever the page shows */
     elsewhere=me.remote===true;$("password-form").hidden=me.remote===true;$("pw-remote").hidden=me.remote!==true;  /* from another device the password is not changed: KOMET refuses it there */
     more.folders({home:typeof me.home==="string"?me.home:"",remote:me.remote===true});
@@ -1572,7 +1572,7 @@ $("new").addEventListener("click",()=>{if(project){project="";shown=null;keepPro
 $("project-add").addEventListener("click",()=>{$("projects-open").click();$("projects-name").focus()});
 $("project-manage").addEventListener("click",()=>$("projects-open").click());
 $("crumb").addEventListener("click",()=>chooseProject(project));
-function begin(){fresh=true;current=null;next=0;clearTimeout(timer);transcript.textContent="";terminalClear();browserClear();say("");setNow("idle",false);setContext(null);loadFiles();
+function begin(){added.forget();fresh=true;current=null;next=0;clearTimeout(timer);transcript.textContent="";terminalClear();browserClear();say("");setNow("idle",false);setContext(null);loadFiles();
   steps=null;lastStep=null;workShut=false;home(true);if(prefs.work!=="open"||small.matches)showWork(false);if(small.matches)side(false);
   for(const button of talks())button.setAttribute("aria-current","false");markRows();$("crumb").hidden=true;greet();text.focus()}
 $("memory-open").addEventListener("click",()=>{$("memory-note").textContent="";$("memory").showModal();loadMemory()});
@@ -1906,9 +1906,12 @@ function switchAsk(word){  /* the password again, for what lets the agent reach 
 $("settings-nav").addEventListener("click",event=>{const button=event.target.closest("button");if(button&&button.dataset.part==="switches"){if(!switchWait)switchNote().textContent="";switchWant=null;switchAsk("");loadSwitches()}});
 const more=window.KometMore({call,ask,bytes,change:(word,value)=>changeSwitch(word,value,"",false),changing:()=>!!switchWait||!!switchWant,health:()=>healthLook(),
   ready:()=>!!switchState&&switchState.may&&switchState.on&&switchState.here,folderHere:()=>inWindow?place.folder:"",write:words=>{text.value=words;grow();text.focus()}});
+const added=window.KometTools({call,ask,current:()=>current,project:()=>project,fresh:()=>$("new").click(),write:words=>{text.value=words;grow();text.focus()}});
 $("settings-nav").addEventListener("click",event=>{
   const button=event.target.closest("button"),part=button?button.dataset.part:"";
   if(part==="support")more.support();
+  if(part==="tools")added.tools();
+  if(part==="update")added.update();
   if(part==="advanced"){if(!switchWait)switchNote().textContent="";switchWant=null;switchAsk("");more.advanced();loadSwitches()}
 });
 $("switch-cancel").addEventListener("click",()=>{switchWant=null;switchAsk("");showSwitches()});

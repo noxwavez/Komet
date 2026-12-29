@@ -30,6 +30,8 @@ from .engine import EngineError
 from .forks import COPIED, COPIED_WAS
 from .place import folder_name
 
+_TOOLS = re.compile(r"\[KOMET: the person changed your tools for this conversation\.[^\]\n]*\]")
+
 log = logging.getLogger(__name__)
 TRIES, APART = 3, 2.0  # putting back is tried again a little later, for an engine that is just starting
 INTO = "[KOMET: this conversation was moved into a project. You now work in the project's folder, which its other conversations share"
@@ -50,7 +52,8 @@ _INTO = re.compile(re.escape(INTO) + r"(?:\.|" + re.escape(FILES).replace(re.esc
 def lifted(text: str) -> tuple[str, list[str]]:
     """A message as the person wrote it, and what KOMET was told with it about its folder, each as a note for the page."""
     notes = []
-    for line, note in ((_INTO, "KOMET was told that it works in the project's folder now."),
+    for line, note in ((_TOOLS, "KOMET was told which tools it has now."),
+                       (_INTO, "KOMET was told that it works in the project's folder now."),
                        (OUT, "KOMET was told that it works in a folder of its own now."),
                        (COPIED, "KOMET was told that the files may be newer than what was said so far."),
                        (COPIED_WAS, "KOMET was told that the files may be newer than what was said so far.")):

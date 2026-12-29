@@ -37,6 +37,8 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = "/workspace"                      # everything of every conversation is under here
 ASIDE = "/workspace/.komet-aside"       # anew.py: where a file waits while its new text is written
+KEYS = "/workspace/.komet-tools"         # toolbox.py: the tools a person added, with their keys
+CHATS = KEYS + "/.chats"                 # which tools the person chose in a conversation
 TEMPORARY = ("/tmp", "/var/tmp", "/dev/shm")  # noqa: S108  named to be compared with, never written to
 ADMIN = {"sudo", "su", "doas", "pkexec"}
 FOLDER_ID = re.compile(r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}", re.I)  # a conversation's, project's or account's
@@ -47,7 +49,9 @@ NOBODY = "KOMET's browser is handed to one conversation at a time, and this step
 UNSURE = "KOMET could not make sure its browser is free for this conversation, so the step was not run. Go on without the browser."
 SEARCH = ('That search page stops an automated browser with a captcha, or gives it wrong results, so it was not opened. Use '
           'the tool `web_search` instead, or `web_pictures` for pictures.')
+NO_BROWSER = "The person turned the browser off for this conversation. Go on without it."
 OTHER = "KOMET keeps each conversation to its own folder: that path belongs to another one. Work in the current folder."
+KEPT = "KOMET's added tools and their keys are not for the terminal. Call the tool itself, or go on without it."
 FULL = "The file editor needs the full path."
 USE = "For a file in the current folder give exactly this path: {path}"
 NO_OLD = ("This edit says no `old_str`, the text to replace, so nothing was changed. Give `old_str` and `new_str`, "
@@ -134,6 +138,8 @@ def without_written_text(command: str) -> str:
 
 def check_command(command: str, own: str, home: str = "/home/openhands") -> str | None:
     """The sentence that refuses a terminal command, or None to let it run."""
+    if posixpath.basename(KEYS) in command:  # by name, inside a program written on the spot too
+        return KEPT
     here = own  # where the shell is as far as this command says; a `cd` in an earlier command is not known
     for segment in SEGMENT.split(without_written_text(command)):
         parts, redirected, pending = [], [], False
@@ -257,6 +263,8 @@ def decide(step: dict, without=()) -> str | None:
         return check_file(given.get("path"), own, home) or (written_anew(given, own, step.get("session_id"))
                                                             if given.get("command") == "create" else None)
     if browser:
+        if browser_off(step.get("session_id")):
+            return NO_BROWSER
         return (SEARCH if search_page(given.get("url")) else None) or browser_turn(own)
     return None
 
@@ -280,6 +288,14 @@ def search_page(url) -> bool:
             return True
         return "bing.com" not in at.hostname and ("q" in asked or "query" in asked)
     return False
+
+
+def browser_off(session) -> bool:
+    try:
+        with open(f"{CHATS}/{re.sub(r'[^0-9a-f]', '', str(session))}.json", encoding="utf-8") as file:
+            return "browser" not in json.load(file)["tools"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def look_beside() -> None:

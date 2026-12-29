@@ -218,6 +218,24 @@ def test_only_the_five_newest_copies_of_the_data_are_kept(bench):
     assert len(kept) == 5 and kept[:4] == [f"hub-2026010{n}-000000-abc.tar" for n in (3, 4, 5, 6)]
 
 
+def test_update_release_takes_the_newest_release_and_never_an_older_state(bench):
+    assert bench.run("install")[0] == 0
+    bench.git(bench.app, "remote", "add", "origin", str(bench.source))
+    code, _, err = bench.installed("update", "release")
+    assert code == 1 and "no release" in err
+    bench.git(bench.source, "tag", "v1.9.0")
+    code, out, _ = bench.installed("update", "release")
+    assert code == 0 and "nothing newer" in out
+    second = bench.commit("second")
+    bench.git(bench.source, "tag", "v1.10.0")
+    third = bench.commit("third")  # not released
+    bench.git(bench.source, "tag", "v2-try")
+    assert bench.installed("update", "release")[0] == 0 and bench.at() == second
+    assert bench.installed("update")[0] == 0 and bench.at() == third
+    code, out, _ = bench.installed("update", "release")
+    assert code == 0 and "nothing newer" in out and bench.at() == third
+
+
 def test_update_and_back_say_so_when_there_is_nothing_to_do(bench):
     code, _, err = bench.run("update")
     assert code == 1 and "not installed yet" in err
