@@ -3,3 +3,5 @@ pytest==9.2.0
 anyio==4.16.0
 respx==0.23.1
 ruff==0.17.5
+# The programs of the engine that make and measure documents are tested with the real libraries (services/komet-engine/requirements.txt).
+python-docx==1.2.0
