@@ -255,13 +255,18 @@ def decide(step: dict, without=()) -> str | None:
     if tool == "terminal" and isinstance(given.get("command"), str):
         return check_command(given["command"], own, home) or lacking(given["command"], without)
     if tool == "file_editor":
-        if given.get("command") == "str_replace" and not given.get("old_str") and not check_file(given.get("path"), own, home):
+        reason = check_file(given.get("path"), own, home)
+        here = reason is None or reason.startswith(FULL)  # a file of this conversation's, by its full or its short name
+        if given.get("command") == "str_replace" and not given.get("old_str") and here:
             return NO_OLD  # the editor says so too, but not what else to do: seen on the laptop, the model then repeats it
         misplaced = given.get("new_str") is None and given.get("file_text") is not None  # the engine sends a field left out as null
-        if given.get("command") == "str_replace" and misplaced and not check_file(given.get("path"), own, home):
+        if given.get("command") == "str_replace" and misplaced and here:
             return NO_NEW  # seen on the laptop: the new text in `file_text`, again and again
-        return check_file(given.get("path"), own, home) or (written_anew(given, own, step.get("session_id"))
-                                                            if given.get("command") == "create" else None)
+        if given.get("command") == "create" and here:
+            no_folder_there(given.get("path"), own)
+        if reason and reason.startswith(FULL):
+            return by_short_name(given, own, step.get("session_id")) or reason
+        return reason or (written_anew(given, own, step.get("session_id")) if given.get("command") == "create" else None)
     if browser:
         if browser_off(step.get("session_id")):
             return NO_BROWSER
@@ -318,6 +323,28 @@ def written_anew(given: dict, own: str, session) -> str | None:
     if said is not None:
         sys.stdout.write(json.dumps(said, ensure_ascii=False) + "\n")
     return reason
+
+
+def no_folder_there(path, own: str) -> None:
+    """An empty folder under the name a file is to have: the model made it by mistake (`mkdir -p essay.md`), and it is in the way."""
+    if not isinstance(path, str):
+        return
+    real = posixpath.normpath(posixpath.join(own, path))
+    if real != own and inside(real, own) and "." in posixpath.basename(real)[1:] and os.path.realpath(real) == real:
+        with contextlib.suppress(OSError):  # not a folder, or not empty: it stays
+            os.rmdir(real)
+
+
+def by_short_name(given: dict, own: str, session) -> str | None:
+    """The step done with the file's short name (shortname.py), which the engine's editor does not take; None: it was not."""
+    if not isinstance(given.get("path"), str) or inside(posixpath.normpath("/" + given["path"].strip().lstrip("/")), ROOT):
+        return None
+    try:
+        look_beside()
+        import shortname
+        return shortname.step(given, own, session)
+    except Exception:  # noqa: BLE001  the refusal with the full path is what is left
+        return None
 
 
 def browser_turn(own: str) -> str | None:

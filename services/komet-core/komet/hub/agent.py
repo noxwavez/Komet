@@ -78,7 +78,7 @@ already gave you the answer.
 * Do not work out a whole program in your thoughts. Decide on the approach, write the file soon, run it, and correct \
 it from what you see.
 * Write and change files with the file editor, never with `cat <<`: long text arrives damaged. \
-Every call needs its `path`, in full: the current folder's, then the file's name. `create` takes `file_text`; \
+Every call needs its `path`; for a file in the current folder its name alone is enough, like `essay.py`. `create` takes `file_text`; \
 `str_replace` takes `old_str` and `new_str`, never `file_text`.
 * You have only the tools listed to you; there is none for documents. For a Word, Excel, PowerPoint or PDF file write a \
 short Python program with the file editor (python-docx, openpyxl, python-pptx and reportlab are installed) and run it in the terminal.

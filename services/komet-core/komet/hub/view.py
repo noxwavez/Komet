@@ -22,6 +22,7 @@ from .moves import lifted
 from .projects import untold
 
 TEXT, OUTPUT, LINE, WHY, CODE = 20_000, 12_000, 400, 6_000, 20_000
+DONE = "KOMET did this step itself, so it is done."  # services/komet-engine/anew.py
 SUMMARISED = "KOMET summarised the earlier part of this conversation to make room. It works from that summary now."
 CUT = "\n[... cut ...]\n"
 
@@ -250,6 +251,8 @@ def view(event) -> list[dict]:
         return [_item(event, "result", _clip(_parts(observation.get("content")), LINE), failed=failed)]
     if kind == "UserRejectObservation":  # a step that was not run: KOMET's guard refused it, or the person did
         reason = event.get("rejection_reason")
+        if isinstance(reason, str) and reason.startswith(DONE):  # refused to the engine, but done (services/komet-engine/shortname.py)
+            return [_item(event, "result", _clip(reason[len(DONE):].split(" Do not send this step again")[0].strip(), LINE), failed=False)]
         return [_item(event, "result", _clip("Not run. " + (reason if isinstance(reason, str) else ""), LINE).strip(), failed=True)]
     if kind == "Condensation":  # the summary itself is the model's working note and stays in the engine
         return [_item(event, "note", SUMMARISED)]

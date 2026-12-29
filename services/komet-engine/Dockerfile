@@ -21,6 +21,8 @@ RUN dpkg-query -W -f '${Package}\n' > /tmp/komet-had.txt \
 COPY --chown=root:root --chmod=0555 services/komet-engine/guard.py /opt/komet/guard.py
 # A file this conversation wrote may be written anew with the editor's `create` (asked by guard.py before that step).
 COPY --chown=root:root --chmod=0555 services/komet-engine/anew.py /opt/komet/anew.py
+# The editor's steps with a file's short name, which the engine's own editor refuses (called by guard.py).
+COPY --chown=root:root --chmod=0555 services/komet-engine/shortname.py /opt/komet/shortname.py
 # `remember "<sentence>"`: how the agent asks KOMET to keep a note for later conversations (komet/hub/memory.py).
 COPY --chown=root:root --chmod=0555 services/komet-engine/remember /usr/local/bin/remember
 # `brain "<words>"`: how the agent looks into what KOMET keeps about the conversation's project (komet/hub/brain.py). Only reads.

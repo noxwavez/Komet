@@ -19,6 +19,7 @@ import time
 import uuid
 
 from .engine import EngineError
+from .view import DONE as DID
 
 ASK = """Take a second look at what you just made, as if somebody else had written it and you did not trust its tests. Go back \
 to my request above and write down each rule in it, one by one, in its own words. For each rule work out by hand a few \
@@ -92,7 +93,8 @@ class Work:
         elif event.get("action_id") in self._open:
             names = self._open.pop(event["action_id"])
             answer = event.get("observation")
-            if kind == "ObservationEvent" and not (isinstance(answer, dict) and answer.get("is_error") is True):
+            done = kind == "UserRejectObservation" and str(event.get("rejection_reason")).startswith(DID)  # done by the guard itself
+            if done or kind == "ObservationEvent" and not (isinstance(answer, dict) and answer.get("is_error") is True):
                 self.made = self.made or bool(names)
                 self.program = self.program or any(name.rsplit(".", 1)[-1].lower() in PROGRAMS for name in names
                                                    if name not in self._makers and "." in name.rsplit("/", 1)[-1])

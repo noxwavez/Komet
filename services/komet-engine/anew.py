@@ -37,6 +37,7 @@ IDENT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 WRITES = ("create", "str_replace", "insert", "undo_edit")
 ANSWERS = ("ObservationEvent", "UserRejectObservation", "AgentErrorEvent")
 
+DONE = "KOMET did this step itself, so it is done."  # how the steps of shortname.py begin; komet/hub/view.py knows them by it too
 NOT_OURS = ("There is a file at {path} that this conversation did not make, so it was not replaced. Read it with `view` and change "
             "it with `str_replace`, or save yours under another name.")
 CHANGED = ("The file at {path} was changed since you wrote it, by the person, a command or another conversation, so it was not "
@@ -59,11 +60,34 @@ def read(record: str, name: str, about: bytes = b"") -> dict:
     return found if isinstance(found, dict) else {}
 
 
-def left_by_us(record: str, names: list[str], path: str) -> tuple[bool, str | None]:
+def edited(text: str, given: dict) -> str | None:
+    """`text` after a `str_replace` or an `insert`, or None when the edit does not fit it (shortname.py)."""
+    new = given.get("new_str")
+    if given.get("command") == "str_replace":
+        old = given.get("old_str")
+        return text.replace(old, new) if old and text.count(old) == 1 else None
+    lines, at = text.splitlines(keepends=True), given.get("insert_line")
+    if type(at) is not int or not 0 <= at <= len(lines):
+        return None
+    if at and not lines[at - 1].endswith("\n"):
+        lines[at - 1] += "\n"
+    return "".join(lines[:at]) + new + ("" if new.endswith("\n") else "\n") + "".join(lines[at:])
+
+
+def left_by_us(record: str, names: list[str], path: str, own: str) -> tuple[bool, str | None]:
     """(did this conversation ever create `path`, the text it left there as far as an unbroken line of its steps says)."""
-    made, text = False, None
+    made, text, short = False, None, {}
     for name in names:
         event = read(record, name, b'"file_editor"')
+        action = event.get("action")
+        if event.get("kind") == "ActionEvent" and isinstance(action, dict) and not str(action.get("path") or "/").startswith("/"):
+            short[event.get("tool_call_id")] = action
+        done = short.pop(event.get("tool_call_id"), None) if event.get("kind") == "UserRejectObservation" else None
+        if done and str(event.get("rejection_reason")).startswith(DONE) and os.path.normpath(os.path.join(own, done["path"])) == path:
+            if done.get("command") == "create":
+                made, text = True, done.get("file_text")
+            elif done.get("command") in WRITES and text is not None:
+                text = edited(text.replace("\r\n", "\n"), done)
         seen = event.get("observation")
         if event.get("kind") != "ObservationEvent" or not isinstance(seen, dict) or seen.get("is_error") is True:
             continue
@@ -111,6 +135,41 @@ def same(data: bytes | None, text: str | None) -> bool:
         return False
 
 
+def whose(path: str, own: str, record: str, names: list[str]) -> tuple[str | None, str | None]:
+    """(why the file at `path` may not be replaced, None when it may; the text this conversation left there)."""
+    made, was = left_by_us(record, names, path, own)
+    if not made:
+        return NOT_OURS.format(path=path), None
+    if not same(held(path), was):
+        return CHANGED.format(path=path), None
+    return (FIRST.format(path=path), None) if awaited(path, own, record, names) else (None, was)
+
+
+def awaited(path: str, own: str, record: str, names: list[str]) -> bool:
+    """Whether a step of the model's newest answer that comes before this one may still need the file."""
+    for step in waiting(record, names):
+        action = step.get("action")
+        where = action.get("path") if step.get("tool_name") == "file_editor" and isinstance(action, dict) else None
+        if not isinstance(where, str) or os.path.normpath(os.path.join(own, where)) == path:
+            return True
+    return False
+
+
+def needed(path: str, session, own: str) -> bool:
+    if not isinstance(session, str) or not IDENT.fullmatch(session):
+        return True
+    record = f"{RECORDS}/{session.replace('-', '')}"
+    return awaited(path, own, record, events(record))
+
+
+def not_ours(path: str, own: str, session) -> str | None:
+    """For shortname.py: why a file that is there is not written anew, or None."""
+    if not isinstance(session, str) or not IDENT.fullmatch(session) or held(path) is None:
+        return NOT_OURS.format(path=path)
+    record = f"{RECORDS}/{session.replace('-', '')}"
+    return whose(path, own, record, events(record))[0]
+
+
 def ask(given: dict, own: str, session) -> tuple[str | None, dict | None]:
     """(why a `create` is refused, what the page is told about one that replaces). Both None: the engine decides alone, as for a
     new file, for a place outside this conversation's folder, and for whatever is not a plain file."""
@@ -126,16 +185,9 @@ def ask(given: dict, own: str, session) -> tuple[str | None, dict | None]:
         return None, None
     record = f"{RECORDS}/{session.replace('-', '')}"
     names = events(record)
-    made, was = left_by_us(record, names, path)
-    if not made:
-        return NOT_OURS.format(path=path), None
-    if not same(held(path), was):
-        return CHANGED.format(path=path), None
-    for step in waiting(record, names):
-        action = step.get("action")
-        where = action.get("path") if step.get("tool_name") == "file_editor" and isinstance(action, dict) else None
-        if not isinstance(where, str) or os.path.normpath(where) == path:
-            return FIRST.format(path=path), None
+    reason, was = whose(path, own, record, names)
+    if reason:
+        return reason, None
     if not set_aside(path, was, text, session, len(names)):
         return CHANGED.format(path=path), None
     shown = json.dumps({"komet": "replaces", "was": was[:SHOWN]}, ensure_ascii=False)

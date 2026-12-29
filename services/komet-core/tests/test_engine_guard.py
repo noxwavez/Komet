@@ -127,7 +127,7 @@ def test_the_hook_stops_a_step_with_exit_2_and_its_sentence_and_lets_the_rest_ru
     edit = {"tool_name": "file_editor", "tool_input": {"command": "create", "path": "/workspace/hub/acct2/c/a.py"}, "working_dir": OWN}
     assert run(edit, monkeypatch, capsys) == (2, f"{guard.OTHER} {use('a.py')}\n")
     bare = {**edit, "tool_input": {"command": "create", "path": "a.py"}}
-    assert run(bare, monkeypatch, capsys) == (2, f"{guard.FULL} {use('a.py')}\n")
+    assert run(bare, monkeypatch, capsys) == (2, f"{guard.FULL} {use('a.py')}\n")  # no text to write: else it is done (test_engine_shortname.py)
     assert run({**edit, "tool_name": "browser_navigate"}, monkeypatch, capsys) == (0, "")
 
 
