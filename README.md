@@ -27,6 +27,7 @@ The pictures of KOMET on this page show made-up examples: the answers in them we
   - [Step 9: Install KOMET](#step-9-install-komet)
   - [Step 10: Sign in and try it](#step-10-sign-in-and-try-it)
   - [Step 11: KOMET on your phone (optional)](#step-11-komet-on-your-phone-optional)
+- [Install on Ubuntu](#install-on-ubuntu)
 - [Daily use](#daily-use)
 - [Help](#help)
 - [License](#license)
@@ -101,7 +102,7 @@ For another laptop, this is what we know:
 | Graphics card | NVIDIA, 12 GB of its own memory. AMD and Intel cards do not work | How it runs on other NVIDIA cards |
 | Memory | 128 GB is tested. The model is 15 GB, and more is needed to work with it | Whether 64 GB is enough. The script lets you try |
 | Disk | 200 GB free for CachyOS and KOMET. 400 GB is better | |
-| System | CachyOS, a Linux system. It can live beside Windows | Other Linux systems. KOMET does not run in Windows |
+| System | CachyOS, a Linux system. It can live beside Windows | [Ubuntu](#install-on-ubuntu) has steps, not yet done on a real laptop. Other Linux systems were not tried. KOMET does not run in Windows |
 | BIOS | The names in this guide are Dell's | On other brands the keys and names differ |
 
 Both scripts look at your laptop first and tell you what does not fit. They change nothing while they look.
@@ -118,6 +119,8 @@ Both scripts look at your laptop first and tell you what does not fit. They chan
 You need no GitHub account.
 
 **You already have CachyOS?** Go to [Step 9](#step-9-install-komet).
+
+**You already have Ubuntu?** Go to [Install on Ubuntu](#install-on-ubuntu).
 
 # Install KOMET
 
@@ -635,6 +638,122 @@ Know this first:
 - The phone finds nothing: [Tailscale, or the phone](docs/TROUBLESHOOTING.md#tailscale-or-the-phone).
 
 Never turn on Tailscale's **Funnel** for KOMET. That would put it on the public internet.
+
+# Install on Ubuntu
+
+Do you already use Ubuntu? Then you do not need CachyOS, and you skip Steps 1 to 9. You type the commands yourself, because script 2 is for CachyOS only.
+
+**The state of this:** the packages below were installed in clean copies of Ubuntu 24.04 and 26.04, without a graphics card. The whole way
+has **not been done on a real Ubuntu laptop yet.** If you do it, [tell us how it went](https://github.com/noxwavez/Komet/issues).
+
+**You need**
+
+- Ubuntu Desktop **24.04 LTS** or **26.04 LTS**. Kubuntu of the same version should work the same way, but was not tried.
+- An NVIDIA graphics card with 12 GB of its own memory. 128 GB of memory is what was tested.
+- 105 GB free: `df -h ~` shows it.
+- A backup of your files on another disk.
+
+Is something not as it should be after a part? Stop there, and look at [If it goes wrong](#if-it-goes-wrong-on-ubuntu).
+
+## Ubuntu 1: The graphics driver
+
+```bash
+sudo apt update && sudo apt upgrade -y
+sudo ubuntu-drivers install
+```
+
+If it asks for a password for Secure Boot, choose one and remember it: after the restart a blue screen asks for it, under **Enroll MOK**.
+
+**Restart the laptop.** This must then show your card:
+
+```bash
+nvidia-smi
+```
+
+## Ubuntu 2: Docker
+
+These are the commands of [Docker's own guide](https://docs.docker.com/engine/install/ubuntu/). The first line removes Ubuntu's own Docker, which gets in the way. "Unable to
+locate package" or "not installed" is fine there.
+
+```bash
+for p in docker.io docker-compose docker-compose-v2 docker-doc docker-buildx podman-docker containerd runc; do sudo apt remove -y $p; done
+
+sudo apt install -y ca-certificates curl gnupg
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+sudo tee /etc/apt/sources.list.d/docker.sources >/dev/null <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+## Ubuntu 3: The card inside Docker
+
+These are the commands of [NVIDIA's own guide](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+
+```bash
+curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
+  | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
+  | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
+sudo apt update
+sudo apt install -y nvidia-container-toolkit
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+sudo usermod -aG docker "$USER"
+```
+
+With the last line, programs you run can use Docker and, through it, do what an administrator can. KOMET needs it.
+
+**Restart the laptop.** This must then show your card again:
+
+```bash
+docker run --rm --gpus all ubuntu:24.04 nvidia-smi
+```
+
+It does not? Then do not go on: KOMET cannot work without it.
+
+## Ubuntu 4: KOMET
+
+The model is 15 GB, so this takes a while. If it breaks off, type the last line again. What has arrived is kept.
+
+```bash
+sudo apt install -y git curl python3 python3-pyqt6 python3-pyqt6.qtwebengine
+git clone https://github.com/noxwavez/Komet.git ~/Komet-source
+bash ~/Komet-source/scripts/hub/komet-hub.sh install
+```
+
+Then make your KOMET account. Put a name of your own in place of `yourname`. It asks for a password of 10 characters or more.
+
+```bash
+~/Komet/app/scripts/hub/komet-hub.sh account add yourname --admin
+```
+
+Sign out of Ubuntu and in again, so that the terminal finds the `komet` command.
+
+## Ubuntu 5: Try it
+
+Go on with [Step 10](#step-10-sign-in-and-try-it). From there on everything is the same, with two differences:
+
+- Where this guide says `sudo pacman -Syu`, type `sudo apt update && sudo apt upgrade`.
+- For [your phone](#step-11-komet-on-your-phone-optional), install Tailscale with `curl -fsSL https://tailscale.com/install.sh | sh` in place of the `pacman` line.
+
+## If it goes wrong on Ubuntu
+
+- `nvidia-smi` finds no card: restart once more. Still nothing? `sudo ubuntu-drivers list` shows the drivers that fit. With Secure Boot on, the driver may be blocked until you go
+  through **Enroll MOK**.
+- Docker says permission denied: [the same as on CachyOS](docs/TROUBLESHOOTING.md#docker-says-permission-denied-or-does-not-answer).
+- The card is not seen in Docker: [No graphics card in containers](docs/TROUBLESHOOTING.md#no-graphics-card-in-containers).
+- KOMET's window stays empty or does not open: open http://localhost:3090/hub/ in your browser. It is the same KOMET.
+- Anything else: `~/Komet/app/scripts/hub/komet-hub.sh check` says what is wrong and what to type.
 
 # Daily use
 
