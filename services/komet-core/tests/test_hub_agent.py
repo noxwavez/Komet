@@ -66,3 +66,12 @@ def test_komet_can_say_which_model_it_runs_on():
     said = {name: agent_spec(model=name, model_url="http://x/v1")["persona"] for name in ("komet-gemma-128k", "komet-use-other-128k")}
     assert "The model you run on is Gemma 4 by Google." in said["komet-gemma-128k"]
     assert "calls komet-use-other-128k" in said["komet-use-other-128k"] and "Gemma" not in said["komet-use-other-128k"]
+
+
+def test_komet_searches_with_its_own_command_and_leaves_a_captcha_alone():
+    online = persona(True, browser=True)
+    assert 'web-search "' in online and "https://www.bing.com/images/search?q=" in online and "{reach}" not in online
+    assert "do not try to solve it" in online and "Put nothing private in the words" in online
+    assert 'web-search "' in persona(True) and "bing.com" not in persona(True)  # without the browser: the command alone
+    for without in (persona(False, browser=True), persona()):  # no way out: nothing about searching
+        assert "web-search" not in without and "bing.com" not in without

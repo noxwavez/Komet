@@ -524,5 +524,5 @@ def test_a_picture_komet_took_earlier_never_takes_the_place_of_the_feed_by_itsel
 
 def test_the_agent_is_told_to_read_the_web_in_its_browser_and_to_leave_curl_for_downloads():
     from komet.hub.agent import BROWSING
-    assert "whenever you look something up or read a web page" in BROWSING and "`curl` and `pip` are for downloads and APIs" in BROWSING
+    assert "whenever you read a web page" in BROWSING and "`curl` and `pip` are for downloads and APIs" in BROWSING
     assert "`curl` is quicker" not in BROWSING

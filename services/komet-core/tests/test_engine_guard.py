@@ -145,7 +145,7 @@ def test_the_guard_needs_nothing_but_the_standard_library():
     text = (REPO / "services" / "komet-engine" / "guard.py").read_text(encoding="utf-8")
     imports = {line.split()[1].split(".")[0] for line in text.splitlines() if line.startswith(("import ", "from "))}
     # contextlib since a file set aside is seen to before each step (anew.py), whatever comes of that.
-    assert imports <= {"__future__", "contextlib", "json", "os", "posixpath", "re", "sys"}
+    assert imports <= {"__future__", "contextlib", "json", "os", "posixpath", "re", "sys", "urllib"}
 
 
 def test_an_edit_without_the_text_to_replace_is_answered_with_what_to_do_instead():
@@ -179,3 +179,18 @@ def test_an_edit_with_the_new_text_in_the_wrong_field_is_told_which_field_it_bel
     assert guard.decide(step) is None  # the editor itself takes that as taking the text out, or says what is missing
     given.update(file_text="b", path="/workspace/hub/acct1/other/x.py")
     assert guard.OTHER in guard.decide(step)
+
+
+@pytest.mark.parametrize("url, stopped", [
+    ("https://www.google.com/search?q=sea+otter&udm=2", True), ("google.com", True), ("https://www.google.co.uk/search?q=x", True),
+    ("https://images.google.com/", True), ("https://duckduckgo.com/?q=x&ia=images", True), ("https://html.duckduckgo.com/html/?q=x", True),
+    ("https://search.brave.com/images?q=x", True), ("https://www.startpage.com/do/search?query=x", True),
+    ("https://www.bing.com/search?q=x", True), ("https://www.ecosia.org/search?q=x", True),
+    ("https://www.bing.com/images/search?q=x", False), ("https://www.bing.com/news/search?q=x", False), ("https://docs.google.com/a", False),
+    ("https://duckduckgo.com/about", False), ("https://notgoogle.com/search?q=x", False), ("https://google.com.example.org/search?q=x", False),
+    ("https://en.wikipedia.org/w/index.php?search=google", False), ("http://localhost:8000/", False), ("http://[", False), (None, False), (7, False),
+])
+def test_a_search_page_that_keeps_the_browser_out_is_answered_with_komets_own_search(url, stopped, monkeypatch):
+    monkeypatch.setattr(guard, "browser_turn", lambda own: None)
+    said = guard.decide({"tool_name": "browser_navigate", "tool_input": {"url": url}, "working_dir": OWN})
+    assert said == (guard.SEARCH if stopped else None)

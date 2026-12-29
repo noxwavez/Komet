@@ -54,6 +54,8 @@ COPY --chown=root:root --chmod=0555 services/komet-engine/handoff /usr/local/bin
 # a line the hub reads; when.py is the hub's own reader of "<when>", the one file in both images, so both refuse alike.
 COPY --chown=root:root --chmod=0555 services/komet-engine/task-add /usr/local/bin/task-add
 COPY --chown=root:root --chmod=0555 services/komet-core/komet/hub/when.py /opt/komet/when.py
+# `web-search "<words>"`: how the agent searches the web, since search engines' own pages stop its browser with a captcha.
+COPY --chown=root:root --chmod=0555 services/komet-engine/web-search /usr/local/bin/web-search
 COPY services/komet-engine/requirements.txt /tmp/komet-engine-requirements.txt
 RUN pip install --no-cache-dir --root-user-action=ignore -r /tmp/komet-engine-requirements.txt \
     && pip check && rm /tmp/komet-engine-requirements.txt

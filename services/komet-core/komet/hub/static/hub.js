@@ -61,6 +61,8 @@ function blocks(parent,value){
       picture.addEventListener("click",()=>preview(id,{path,look:"picture"},false));
       picture.src=fileAddress(id,path,"view");parent.appendChild(picture);continue;
     }
+    /* A picture on the web is not fetched by this page: its words and its site are said instead of a long address. */
+    if((hit=/^\s*!\[([^\]\n]*)\]\(https?:\/\/([^\s\/)]+)\S*\)\s*$/i.exec(line))){flush();list=null;add(parent,"dim","(picture on the web: "+(hit[1]?hit[1]+", ":"")+hit[2]+")");continue}
     if(row.test(line)&&i+1<lines.length&&/^[\s:|-]+$/.test(lines[i+1])&&lines[i+1].includes("-")&&lines[i+1].includes("|")){
       flush();list=null;
       const table=document.createElement("table"),top=table.createTHead().insertRow(),body=table.createTBody();
@@ -1407,7 +1409,7 @@ async function system(){
     $("sys-model").textContent=model?model.name:(!data.ollama?"Ollama not reachable":data.model_state==="loading"?"Loading…":data.model_state==="failed"?"Did not load":data.model_state==="away"?"Off the graphics card for now":"Not loaded");
     $("sys-card").textContent=model&&model.size?Math.round(100*model.on_graphics_card/model.size)+"% of "+bytes(model.size):"–";
     $("sys-listen").textContent=data.listen===true?"Ready":data.listen===false?"Not reachable":"Off";
-    $("sys-internet").textContent=data.internet===true?"On: public web addresses, through KOMET's proxy":"Off";
+    $("sys-internet").textContent=data.internet===true?"On: public web addresses, through KOMET's proxy. The words of a web search go to Parallel, a search service":"Off";
     browserOn=data.browser===true;if(browserOn)$("tab-browser").hidden=false;
     $("sys-browser").textContent=browserOn?"On: KOMET's own browser, in the engine; its pages appear under Work":"Off";
     $("sys-remote").textContent=data.remote&&data.remote.on?"On: "+data.remote.address+" · your Tailscale network only":"Off";

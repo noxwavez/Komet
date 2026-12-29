@@ -33,6 +33,7 @@ import os
 import posixpath
 import re
 import sys
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = "/workspace"                      # everything of every conversation is under here
 ASIDE = "/workspace/.komet-aside"       # anew.py: where a file waits while its new text is written
@@ -44,6 +45,8 @@ WRAPPERS = {"command", "exec", "env", "nohup", "time", "nice", "xargs", "then", 
 
 NOBODY = "KOMET's browser is handed to one conversation at a time, and this step named none. Go on without the browser."
 UNSURE = "KOMET could not make sure its browser is free for this conversation, so the step was not run. Go on without the browser."
+SEARCH = ('That search page stops an automated browser with a captcha, or gives it wrong results, so it was not opened. Call '
+          'the tool `terminal` with the command `web-search "<words>"` instead; for pictures open https://www.bing.com/images/search?q=<words>')
 OTHER = "KOMET keeps each conversation to its own folder: that path belongs to another one. Work in the current folder."
 FULL = "The file editor needs the full path."
 USE = "For a file in the current folder give exactly this path: {path}"
@@ -254,8 +257,29 @@ def decide(step: dict, without=()) -> str | None:
         return check_file(given.get("path"), own, home) or (written_anew(given, own, step.get("session_id"))
                                                             if given.get("command") == "create" else None)
     if browser:
-        return browser_turn(own)
+        return (SEARCH if search_page(given.get("url")) else None) or browser_turn(own)
     return None
+
+
+# Search engines' own pages, by host. Tried from the engine's browser on 2026-12-28: all but Bing's ask for a captcha or refuse,
+# and Bing's web search answers with results for one word of the question. Its pictures and news are other paths, and open.
+SEARCHERS = re.compile(r"((www|images)\.)?google(\.com?)?\.[a-z]{2,3}|((www|html|lite)\.)?duckduckgo\.com|search\.brave\.com|(www\.)?startpage\.com"
+                       r"|(www\.)?ecosia\.org|(www\.)?bing\.com")
+
+
+def search_page(url) -> bool:
+    """Is this address the search page of an engine that keeps KOMET's browser out? Its other pages are not."""
+    if not isinstance(url, str):
+        return False
+    with contextlib.suppress(ValueError):
+        at = urlsplit(url.strip() if "://" in url else "https://" + url.strip())
+        if not SEARCHERS.fullmatch((at.hostname or "").rstrip(".")):
+            return False
+        path, asked = at.path.rstrip("/"), parse_qs(at.query)
+        if path in ("", "/search", "/webhp", "/imghp"):
+            return True
+        return "bing.com" not in at.hostname and ("q" in asked or "query" in asked)
+    return False
 
 
 def look_beside() -> None:

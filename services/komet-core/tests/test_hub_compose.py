@@ -164,7 +164,10 @@ def test_the_engine_image_only_adds_workspace_tools_and_runs_as_the_engines_own_
     # And one more since KOMET may write its own file anew: anew.py, which the guard asks and stands right after.
     renewer = "COPY --chown=root:root --chmod=0555 services/komet-engine/anew.py /opt/komet/anew.py"
     assert lines[lines.index(renewer) - 1].endswith("/opt/komet/guard.py")
-    lines = [ln for ln in lines if ln not in office and ln not in (pager, sniffer, copier, renewer, *names)]
+    # And one more since KOMET searches the web with a program of its own: web-search, the last of the agent's commands.
+    searcher = "COPY --chown=root:root --chmod=0555 services/komet-engine/web-search /usr/local/bin/web-search"
+    assert lines[lines.index(searcher) - 1].endswith("/opt/komet/when.py")
+    lines = [ln for ln in lines if ln not in office and ln not in (pager, sniffer, copier, renewer, searcher, *names)]
     # And one more since KOMET has specialists: the `handoff` program the agent runs to ask for one (it only answers).
     # And two more since KOMET has tasks: the `task-add` program the agent runs to ask for one, and the hub's own
     # reader of "<when>" (komet/hub/when.py, the same file in both images). Together they moved the pip lines down by three.
