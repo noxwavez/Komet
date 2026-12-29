@@ -23,7 +23,7 @@ from komet.hub import team
 from komet.hub.accounts import AccountStore
 from komet.hub.agent import HOOKS, agent_spec, persona
 from komet.hub.app import create_hub
-from komet.hub.engine import Engine
+from komet.hub.engine import Engine, web_tools
 from komet.hub.keep import Keeper
 from komet.hub.store import ConversationStore
 from komet.hub.view import view
@@ -287,7 +287,8 @@ def test_the_engines_own_task_tool_and_agent_definitions_are_never_sent():
         whole = json.dumps(spec)
         for banned in ("task_tool_set", "agent_definitions", "TaskToolSet", "delegate", '"name": "task"'):
             assert banned not in whole, banned
-        assert set(spec) == {"kind", "llm", "tools", "persona", "condenser"} and spec["kind"] == "Agent"
+        assert set(spec) - {"mcp_config"} == {"kind", "llm", "tools", "persona", "condenser"} and spec["kind"] == "Agent"
+        assert spec.get("mcp_config", web_tools()) == web_tools()  # KOMET's own web tools and no others
 
 
 def test_komet_is_told_of_its_specialists_only_when_they_are_on_and_a_specialist_is_told_it_has_none():

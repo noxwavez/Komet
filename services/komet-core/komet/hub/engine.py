@@ -69,6 +69,23 @@ def relative(path) -> str:
 HELD = re.compile(r"/api/conversations/[0-9a-f-]{36}(?=/|$)")  # the conversation a path is about
 
 
+# web_search and web_pictures: the engine starts KOMET's own small program for each conversation that may use the internet.
+# It works in the conversation's folder, which only the start knows (`start` below, for a new conversation, a copy,
+# a moved one and a specialist's alike). The proxy is named here because the engine hands a tool's program none of its own
+# environment, and gives none out again when the conversation is copied.
+WEB, PROXY = "web", "http://komet-egress:3128"
+
+
+def web_tools(folder: str = "/workspace") -> dict:
+    return {WEB: {"command": "python3", "args": ["/opt/komet/webtools.py", folder, PROXY]}}
+
+
+def in_folder(agent: dict, folder: str) -> dict:
+    """The agent with its web tools, if it has them, working in this folder."""
+    given = agent.get("mcp_config")
+    return {**agent, "mcp_config": {**given, **web_tools(folder)}} if isinstance(given, dict) and WEB in given else agent
+
+
 class EngineError(RuntimeError):
     """`uncertain` is True when the engine may have taken the request (it was sent and no answer was read)."""
 
@@ -148,7 +165,7 @@ class Engine:
         body = {
             "conversation_id": self._id(conversation_id),
             "workspace": {"kind": "LocalWorkspace", "working_dir": working_dir},
-            "agent": agent, "max_iterations": max_iterations or self.steps(), "autotitle": False,
+            "agent": in_folder(agent, working_dir), "max_iterations": max_iterations or self.steps(), "autotitle": False,
         }
         if hooks:
             body["hook_config"] = hooks

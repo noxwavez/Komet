@@ -45,8 +45,8 @@ WRAPPERS = {"command", "exec", "env", "nohup", "time", "nice", "xargs", "then", 
 
 NOBODY = "KOMET's browser is handed to one conversation at a time, and this step named none. Go on without the browser."
 UNSURE = "KOMET could not make sure its browser is free for this conversation, so the step was not run. Go on without the browser."
-SEARCH = ('That search page stops an automated browser with a captcha, or gives it wrong results, so it was not opened. Call '
-          'the tool `terminal` with the command `web-search "<words>"` instead; for pictures open https://www.bing.com/images/search?q=<words>')
+SEARCH = ('That search page stops an automated browser with a captcha, or gives it wrong results, so it was not opened. Use '
+          'the tool `web_search` instead, or `web_pictures` for pictures.')
 OTHER = "KOMET keeps each conversation to its own folder: that path belongs to another one. Work in the current folder."
 FULL = "The file editor needs the full path."
 USE = "For a file in the current folder give exactly this path: {path}"

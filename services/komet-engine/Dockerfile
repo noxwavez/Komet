@@ -56,6 +56,10 @@ COPY --chown=root:root --chmod=0555 services/komet-engine/task-add /usr/local/bi
 COPY --chown=root:root --chmod=0555 services/komet-core/komet/hub/when.py /opt/komet/when.py
 # `web-search "<words>"`: how the agent searches the web, since search engines' own pages stop its browser with a captcha.
 COPY --chown=root:root --chmod=0555 services/komet-engine/web-search /usr/local/bin/web-search
+# `web-pictures "<words>" [how many]`: pictures from Wikimedia Commons as files in the current folder, for documents and answers.
+COPY --chown=root:root --chmod=0555 services/komet-engine/web-pictures /usr/local/bin/web-pictures
+# The two as tools the agent can call by name (komet/hub/engine.py `web_tools`).
+COPY --chown=root:root --chmod=0555 services/komet-engine/webtools.py /opt/komet/webtools.py
 COPY services/komet-engine/requirements.txt /tmp/komet-engine-requirements.txt
 RUN pip install --no-cache-dir --root-user-action=ignore -r /tmp/komet-engine-requirements.txt \
     && pip check && rm /tmp/komet-engine-requirements.txt

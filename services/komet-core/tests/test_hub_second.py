@@ -52,12 +52,12 @@ def hub(tmp_path):
     made.close()
 
 
-def works(hub, name, *, steps=8, path="{here}/sum.py", error=False):
+def works(hub, name, *, steps=8, path="{here}/sum.py", error=False, wrote="print(1)"):
     """KOMET writes one file and runs commands until it has taken so many steps."""
     engine, held = hub.engine, hub.engine.conversations[name]
     here = held["start"]["workspace"]["working_dir"]
     step = engine._event("ActionEvent", "agent", thought=[], tool_name="file_editor",
-                         action={"command": "create", "path": path.format(here=here), "file_text": "print(1)"})
+                         action={"command": "create", "path": path.format(here=here), "file_text": wrote})
     held["events"] += [step, engine._event("ObservationEvent", "environment", tool_name="file_editor", action_id=step["id"],
                                            observation={"content": [{"type": "text", "text": "File created"}], "is_error": error})]
     for _ in range(steps - 1):
@@ -141,7 +141,8 @@ def test_the_next_message_is_checked_for_itself(hub):
     run(scenario())
 
 
-@pytest.mark.parametrize("how", [{"steps": 7}, {"path": "{here}/notes.md"}, {"path": "/tmp/try.py"}, {"path": "{here}/../x.py"}, {"error": True}])
+@pytest.mark.parametrize("how", [{"steps": 7}, {"path": "{here}/notes.md"}, {"path": "/tmp/try.py"}, {"path": "{here}/../x.py"}, {"error": True},
+                                 {"wrote": "from docx import Document\nDocument().save('a.docx')"}])  # the last: a document was made, not a program
 def test_small_work_and_work_without_a_program_is_not_checked(hub, how):
     async def scenario():
         async with hub.signed() as client:

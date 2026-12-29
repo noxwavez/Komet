@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""web-pictures "<words>" [how many], or web-pictures <address> [how many]: the agent's way to get pictures from the web as
+files in the current folder, for whatever it makes: a document, slides, a table, a page, or its answer.
+
+Without it the model wrote picture addresses from memory, which do not exist. This asks Wikimedia Commons, whose pictures are
+free to use, by its public interface: https://commons.wikimedia.org/w/api.php, and when that has nothing for the words as
+they are, the Wikipedia article that fits them. What leaves this computer is the words and
+the requests for the pictures, through KOMET's proxy; with the internet off nothing is sent. With an address it takes that picture, or the
+pictures of that page, from the site itself. Every file is opened
+once before it is named here, so a name printed is a picture that is there. It overwrites nothing.
+"""
+import html
+import io
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import warnings
+from html.parser import HTMLParser
+
+SERVICE = "https://commons.wikimedia.org/w/api.php"
+ARTICLES = "https://en.wikipedia.org/w/api.php"
+WHO = "KOMET-web-pictures/1.0 (https://github.com/noxwavez/Komet)"  # Wikimedia refuses a program that does not say what it is
+WAITS = (0, 1, 2, 4, 8)  # seconds before each try: Commons often says it is too busy, and answers a moment later
+LONGEST_ADDRESS = 2000
+LONGEST, MOST, WIDTH, LARGEST, SMALLEST, SECONDS = 200, 8, 1280, 20_000_000, 200, 30
+USAGE = ('usage: web-pictures "<what the pictures show, in 1 to 4 words>" [how many, 1 to 8; 3 when left out]\n'
+         "   or: web-pictures <address of a picture or of a page with pictures> [how many]")
+USE = """To use them, by name:
+  in your answer, on a line of its own: ![what it shows]({name})
+  Word: python-docx, doc.add_picture(name, width=Inches(5.5)). PowerPoint: python-pptx, slide.shapes.add_picture(name, left, top, width=...)
+  Excel: openpyxl.drawing.image.Image(name), sheet.add_image(image, "E2"). PDF: reportlab.platypus.Image(name, width=..., height=...)
+  A web page: <img src="{name}">
+Leave out one that does not show what is wanted, and look again with 1 to 3 plain words. Keep their proportions, put the
+credit under each, and open the finished file again with code to count the pictures in it."""
+SMALL = {"a", "an", "the", "of", "in", "at", "on", "and", "with", "for", "to", "picture", "pictures", "image", "images", "photo", "photos",
+         "vs", "versus", "why", "how", "what", "is", "are", "that", "this", "from", "by", "showing", "shows", "show", "explaining", "explains", "explained", "explanation",
+         "making", "simple", "kids", "illustration", "illustrating", "diagram", "diagrams", "couple", "few", "some", "nice",
+         "real"}
+
+
+def fetch(address, limit):
+    if not address.startswith(("https://", "http://")):
+        raise ValueError("not a web address")
+    with urllib.request.urlopen(urllib.request.Request(address, headers={"User-Agent": WHO}), timeout=SECONDS) as answer:
+        data = answer.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("too large")
+    return data
+
+
+ABOUT = {"action": "query", "format": "json", "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": WIDTH,
+         "iiextmetadatafilter": "Artist|LicenseShortName|ImageDescription"}
+
+
+def ask(service, asked):
+    """The answer's pages, the best first."""
+    for wait in WAITS:
+        time.sleep(wait)
+        told = json.loads(fetch(service + "?" + urllib.parse.urlencode(asked), 5_000_000))
+        if "error" not in told:
+            break
+    else:
+        raise ValueError("too busy")  # not the same as nothing found
+    return sorted(((told.get("query") or {}).get("pages") or {}).values(), key=lambda page: page.get("index", 0))
+
+
+def named(pages):
+    return [(page["title"].split(":", 1)[-1], page["imageinfo"][0]) for page in pages if page.get("imageinfo")]
+
+
+def find(words):
+    """What Commons has for these words. A drawing comes with the address of a PNG made of it."""
+    return named(ask(SERVICE, {**ABOUT, "generator": "search", "gsrnamespace": 6, "gsrlimit": 24, "gsrsearch": words + " filetype:bitmap|drawing"}))
+
+
+def article(words):
+    """The pictures of the Wikipedia article these words name: people chose them to explain it. Only an article whose whole title
+    is among the words; of several the one with the longest. The pictures that name most of the words come first; signs and
+    logos, which name none, are left out."""
+    wanted = {word.lower().rstrip("s") for word in words.split()}
+    pages = ask(ARTICLES, {"action": "query", "format": "json", "generator": "search", "gsrlimit": 20, "gsrsearch": words})
+    titles = [page["title"] for page in pages if {word.lower().rstrip("s") for word in kernel(page["title"])} <= wanted]
+    if not titles:
+        return []
+
+    def fit(one):
+        said = (one[0] + " " + plain(one[1], "ImageDescription", 1000)).lower()
+        return sum(word in said for word in wanted)
+    found = [one for one in named(ask(ARTICLES, {**ABOUT, "generator": "images", "gimlimit": 50, "titles": max(titles, key=len)}))
+             if str(one[1].get("mime", "")).startswith("image/") and "/commons/" in str(one[1].get("url")) and fit(one)]
+    return sorted(found, key=fit, reverse=True)
+
+
+def kernel(words):
+    return [word for word in re.sub(r"[\"“”?!.,;:()]|['’]s\b", " ", words).split() if word.lower() not in SMALL] or words.split()
+
+
+def places(words):
+    """Where to look, one after the other: Commons with all the words, the article, Commons with fewer of them."""
+    fits = list(fewer(words))
+    if len(kernel(words)) > 4:  # so many words are a thought, not a thing: a photo that happens to have them all shows something else
+        yield article, fits[0]
+    yield find, fits[0]
+    for fit in fits:
+        yield article, fit
+        if fit != fits[0]:
+            yield find, fit
+
+
+def fewer(words):
+    """The words, then fewer of them from the end: Commons wants every word to fit, and people ask in sentences."""
+    kept = kernel(words)
+    yield " ".join(kept)
+    while len(kept) > 2:  # one word alone means something else too often: Rayleigh is also a town
+        kept = kept[:-1]
+        yield " ".join(kept)
+
+
+def plain(info, key, limit):
+    value = ((info.get("extmetadata") or {}).get(key) or {}).get("value")
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", str(value or ""))).split())[:limit]
+
+
+class Pictures(HTMLParser):
+    """The addresses of a page's pictures: first the one it names as its own, then those in its text."""
+
+    def __init__(self, base):
+        super().__init__()
+        self.base, self.own, self.others = base, [], []
+
+    def handle_starttag(self, tag, attrs):
+        given = {name: value or "" for name, value in attrs}
+        if tag == "meta" and (given.get("property") or given.get("name")) in ("og:image", "twitter:image"):
+            self.own.append((given.get("content"), ""))
+        elif tag == "img":
+            sizes = [part.split() for part in (given.get("srcset") or given.get("data-srcset") or "").split(", ") if part.strip()]
+            widest = max(sizes, key=lambda part: float(re.sub(r"[^0-9.]", "", part[-1]) or 0) if len(part) > 1 else 0, default=[None])[0]
+            self.others.append((widest or given.get("data-src") or given.get("src"), given.get("alt", "")))
+
+    def all(self):
+        seen = {}
+        for address, words in self.own + self.others:
+            if address and not address.startswith("data:"):
+                seen.setdefault(urllib.parse.urljoin(self.base, address), " ".join(words.split()))
+        return list(seen.items())
+
+
+def from_address(address, many):
+    """The picture at this address, or the pictures of the page there: [(name, width, height, what it shows)]."""
+    data, site = fetch(address, LARGEST), urllib.parse.urlsplit(address)
+    title = os.path.basename(site.path.rstrip("/")) or site.hostname or "picture"
+    try:
+        return [(*save(title, data), urllib.parse.unquote(title))]
+    except (OSError, SyntaxError):
+        page = Pictures(address)  # not a picture: a page
+        page.feed(data.decode("utf-8", "replace"))
+    saved = []
+    for each, words in page.all()[:5 * MOST]:
+        if len(saved) == many:
+            break
+        try:
+            saved.append((*save(words or os.path.basename(urllib.parse.urlsplit(each).path) or title, fetch(each, LARGEST)), words or "not said"))
+        except (OSError, ValueError, SyntaxError, Warning):
+            continue
+    return saved
+
+
+def save(title, data):
+    """The picture as a file in the current folder: (its name, width, height)."""
+    from PIL import Image
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # a picture far too large to open is refused, not only warned about
+        with Image.open(io.BytesIO(data)) as picture:
+            picture.load()
+            kind, size = picture.format, picture.size
+            if min(size) < SMALLEST:
+                raise ValueError("too small")
+            if kind != "PNG":  # a JPEG is written anew too: python-docx refuses many that a camera or a site made
+                made = io.BytesIO()
+                picture.convert("RGB").save(made, "JPEG", quality=90)
+                data, kind = made.getvalue(), "JPEG"
+    stem = re.sub(r"[^a-z0-9]+", "-", os.path.splitext(title)[0].lower()).strip("-")[:50].strip("-") or "picture"
+    for number in range(1, 100):
+        name = f"{stem}{'' if number == 1 else f'-{number}'}.{'png' if kind == 'PNG' else 'jpg'}"
+        try:
+            with open(name, "xb") as file:
+                file.write(data)
+            return name, *size
+        except FileExistsError:
+            continue
+    raise ValueError("no free name")
+
+
+def take(address, many):
+    try:
+        saved = from_address(address, many)
+    except urllib.error.HTTPError as exc:
+        print(f"No picture was fetched: the site answered with error {exc.code}. An address must be one you saw, not one from memory. Take another page.")
+        return 1
+    except (OSError, ValueError, SyntaxError, Warning):
+        print("No picture was fetched: the site did not answer, or what is there is no picture and no page. Take another page.")
+        return 1
+    if not saved:
+        print("That page has no picture that can be saved (some show theirs only in a browser). Take another page, or search with words.")
+        return 1
+    site = urllib.parse.urlsplit(address).hostname
+    for number, (name, wide, high, words) in enumerate(saved, 1):
+        print(f"{number}. {name} ({wide} x {high})\n   Shows: {words}\n   Credit: {site} (its owner's; say so where it is used)\n   Page: {address}")
+    print(f"\n{len(saved)} saved in the current folder. " + USE.replace("{name}", saved[0][0]))
+    return 0
+
+
+def main(argv):
+    many = 3
+    if len(argv) > 1 and argv[-1].isdigit():
+        many, argv = int(argv[-1]), argv[:-1]
+    words = " ".join(" ".join(argv).split())
+    if not words or argv[0] in ("-h", "--help") or not 1 <= many <= MOST or len(words) > (LONGEST_ADDRESS if words.startswith(("https://", "http://")) else LONGEST):
+        print(USAGE)
+        return 2
+    if not (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")):
+        print("There is no internet here, so no picture was fetched.")
+        return 1
+    if words.startswith(("https://", "http://")):
+        return take(words, many)
+    saved, seen, tried, silent, answered = [], set(), 0, 0, False
+    for look, fit in places(words):
+        if len(saved) == many or tried >= 3 * MOST or silent == 3:
+            break
+        try:
+            found = look(fit)
+            answered = True
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):  # the next place may answer
+            silent += 1
+            continue
+        for title, info in found:
+            if len(saved) == many or tried >= 3 * MOST:
+                break
+            same = re.sub(r"[-_ ][a-z]{2,3}(?=\.\w+$)", "", title)  # one drawing with its words in several languages: "...-de.svg"
+            if same in seen:
+                continue
+            seen.add(same)
+            tried += 1
+            try:
+                name, wide, high = save(title, fetch(info.get("thumburl") or info["url"], LARGEST))
+            except (OSError, ValueError, KeyError, SyntaxError, Warning):
+                continue
+            saved.append(name)
+            about = plain(info, "ImageDescription", 200)
+            print(f"{len(saved)}. {name} ({wide} x {high})\n   Shows: {os.path.splitext(title)[0]}{'. ' + about if about else ''}\n"
+                  f"   Credit: {plain(info, 'Artist', 80) or 'unknown'}, {plain(info, 'LicenseShortName', 40) or 'license on its page'}, "
+                  f"Wikimedia Commons\n   Page: {info.get('descriptionurl')}")
+    if not saved and not answered:
+        print("No picture was fetched: Wikimedia Commons did not answer or was too busy. Tell the person so; do not make up a picture.")
+        return 1
+    if not saved:
+        print("No picture was found, and none was saved. Try fewer or other words; if that fails too, tell the person so.")
+        return 1
+    print(f"\n{len(saved)} saved in the current folder{'' if len(saved) == many else f', {many} were asked for'}. " + USE.replace("{name}", saved[0]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

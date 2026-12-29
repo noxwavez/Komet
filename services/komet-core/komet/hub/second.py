@@ -38,6 +38,8 @@ NO_STEP = ("finish", "think")
 _SPACE = uuid.UUID("0c3b1a52-6d0e-4b0a-8f3b-2f9d1c7e5a40")
 _HERE = re.compile(r"<<-?\s*([\"']?)(\w+)\1")
 _INTO = re.compile(r"(?:(?<![0-9&=])>{1,2}|\btee\s+(?:-a\s+)?|\bsed\s+-i\S*\s[^|;&]*?\s)\s*([\"']?)([^\s\"'<>|;&()]+)\1")
+_MAKER = re.compile(r"^\s*(?:from|import)\s+(?:docx|pptx|reportlab)\b|\bopenpyxl\.Workbook\("
+                    r"|^\s*from\s+openpyxl\s+import\s+[^\n]*\bWorkbook\b", re.M)
 UNCERTAIN = "It is not known whether KOMET began to check its work. It was not asked a second time: use \"Check again\" if you want it."
 FAILED = "KOMET could not check its work: the agent engine did not take the request."
 
@@ -70,6 +72,7 @@ class Work:
 
     def __init__(self, folder: str):
         self.folder, self._open = folder, {}  # the steps that write and have not come back
+        self._makers: set[str] = set()  # scripts that only make a document: the document was asked for, not a program with rules
         self.steps, self.program, self.made, self.rested = 0, False, False, True
         self.looking = False  # the last request was a look
 
@@ -91,11 +94,14 @@ class Work:
             answer = event.get("observation")
             if kind == "ObservationEvent" and not (isinstance(answer, dict) and answer.get("is_error") is True):
                 self.made = self.made or bool(names)
-                self.program = self.program or any(name.rsplit(".", 1)[-1].lower() in PROGRAMS for name in names if "." in name.rsplit("/", 1)[-1])
+                self.program = self.program or any(name.rsplit(".", 1)[-1].lower() in PROGRAMS for name in names
+                                                   if name not in self._makers and "." in name.rsplit("/", 1)[-1])
 
     def _writes(self, tool, action: dict) -> list[str]:
         if tool == "file_editor" and action.get("command") in WRITES:
             names = [action.get("path")]
+            if action.get("command") == "create" and isinstance(names[0], str):
+                (self._makers.add if _MAKER.search(str(action.get("file_text") or "")) else self._makers.discard)(names[0])
         elif tool == "terminal" and isinstance(action.get("command"), str):
             command = action["command"]
             away = re.search(r"\bcd\s+[\"']?([/~][^\s\"';&|]*)", command)  # it went elsewhere: a throwaway script in /tmp is nothing made

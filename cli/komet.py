@@ -37,7 +37,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 MAX_FILE = 50 * 1024 * 1024  # the hub takes files up to this size
 DEFAULT_HUB = "http://localhost:3090"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
