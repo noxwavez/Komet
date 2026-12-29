@@ -68,6 +68,7 @@ const kit={world,page,queries,settle,tick,$:id=>byId[id],
     vm.runInContext(fs.readFileSync(first.replace(/project\.js$/,"brain.js"),"utf8"),world,{filename:"brain.js"});
     vm.runInContext(fs.readFileSync(first.replace(/project\.js$/,"more.js"),"utf8"),world,{filename:"more.js"});
     vm.runInContext(fs.readFileSync(first.replace(/project\.js$/,"tools.js"),"utf8"),world,{filename:"tools.js"});
+    vm.runInContext(fs.readFileSync(first.replace(/project\.js$/,"kontext.js"),"utf8"),world,{filename:"kontext.js"});
     vm.runInContext(fs.readFileSync(first,"utf8"),world,{filename:"project.js"});vm.runInContext(fs.readFileSync(process.argv[2],"utf8"),world,{filename:"hub.js"});await settle()},
   key:(name,more)=>page.fire("keydown",Object.assign({key:name,ctrlKey:false,metaKey:false,altKey:false,shiftKey:false},more)),
   rows:()=>byId.list.children.map(item=>item.is("li.group")?"# "+item.textContent:item.children[0].textContent)};

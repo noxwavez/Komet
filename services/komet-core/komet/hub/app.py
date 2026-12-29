@@ -45,6 +45,7 @@ from .halt import Halt, told_of_cuts
 from .health import Health, disk
 from .health import routes as health_routes
 from .keep import Keeper, KeepError
+from .kontext import routes as kontext_routes
 from .learn import Learner, Model, when
 from .lifetime import Caretaker, LifeStore, times
 from .lifetime import routes as lifetime_routes
@@ -84,6 +85,7 @@ STATIC = Path(__file__).parent / "static"
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/hub.js": ("hub.js", "text/javascript; charset=utf-8"),
          "/project.js": ("project.js", "text/javascript; charset=utf-8"), "/brain.js": ("brain.js", "text/javascript; charset=utf-8"),
          "/more.js": ("more.js", "text/javascript; charset=utf-8"), "/tools.js": ("tools.js", "text/javascript; charset=utf-8"),
+         "/kontext.js": ("kontext.js", "text/javascript; charset=utf-8"),
          "/hub.css": ("hub.css", "text/css; charset=utf-8")}
 COOKIE = "komet_hub"
 MAX_BODY, MAX_TEXT, MAX_CACHED = 64 * 1024, 20_000, 64
@@ -1026,6 +1028,7 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
     @hub.get("/brain.js")
     @hub.get("/more.js")
     @hub.get("/tools.js")
+    @hub.get("/kontext.js")
     @hub.get("/hub.css")
     async def static(request: Request):
         guard(request, change=False)
@@ -2562,6 +2565,10 @@ def create_hub(*, accounts: AccountStore, conversations: ConversationStore, engi
         if learner is not None:
             learner.make_way(project)
 
+    async def tools_for_new(account: Account, project) -> list[dict]:
+        return (await tools_in(account, None, project))[0] if tools is not None else []
+
+    kontext_routes(hub, learns, tools_for_new, account_of=account_of, body_of=body_of, refuse=_Refused, make_way=make_way)
     if brain is not None:
         add_brain(hub, store=brain, conversations=conversations, words=words, learner=learner, account_of=account_of, body_of=body_of,
                   refuse=_Refused, answer=_json)

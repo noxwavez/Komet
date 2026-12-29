@@ -58,6 +58,8 @@ your browser, KOMET's window, the komet command, your phone (optional)
 - **Added tools.** Settings, Tools adds tools over the Model Context Protocol. `services/komet-engine/toolbox.py` fetches a package without
   running its install scripts and starts it shut in with Landlock: it sees its own folder and the folder of the conversation, and no key, no
   other conversation and no port of KOMET. Its own words and answers reach the model, so a tool is somebody else's program all the same.
+- **Kontext.** `komet/hub/kontext.py` asks the loaded model one question in a fixed form: a person's idea in, a clearer prompt, the tools that
+  fit, open questions and limits out. It can only name tools of a given list, has no tools itself, starts nothing and keeps nothing.
 - **Switches in Settings.** The page itself runs nothing. It leaves a request in a file, and a small service of your own user
   (`scripts/hub/komet_switch.py`) compares it with a fixed list. Turning on the internet or the browser, and deleting KOMET,
   is asked again on the computer's own screen. Press Allow only for what you have just asked for.

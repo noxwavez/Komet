@@ -8,6 +8,7 @@
 <script src="brain.js" defer></script>
 <script src="more.js" defer></script>
 <script src="tools.js" defer></script>
+<script src="kontext.js" defer></script>
 <script src="project.js" defer></script>
 <script src="hub.js" defer></script>
 </head>
@@ -40,6 +41,9 @@
     <button type="button" id="new">
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
       <span id="new-label">New conversation</span></button>
+    <button type="button" id="kontext-open" aria-haspopup="dialog" title="Turn an idea into a clear prompt, and see which tools fit">
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2v3M8 11v3M2 8h3M11 8h3M4 4l1.6 1.6M10.4 10.4L12 12M12 4l-1.6 1.6M5.6 10.4L4 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <span>Kontext</span></button>
     <button type="button" id="find-open" aria-haspopup="dialog" title="Find a conversation, a project or an action">
       <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M7 12A5 5 0 107 2a5 5 0 000 10zM10.6 10.6L14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
       <span>Search</span><kbd>Ctrl K</kbd></button>
@@ -235,6 +239,20 @@
     <p id="tool-says" class="warn" role="alert"></p>
     <div class="row"><button type="button" id="tool-cancel">Cancel</button><button type="submit" id="tool-go" class="go">Add it</button></div>
   </form>
+</dialog>
+<dialog id="kontext" aria-labelledby="kontext-title">
+  <div class="dialog-head"><h2 id="kontext-title">Kontext</h2><button type="button" id="kontext-close" aria-label="Close">×</button></div>
+  <p id="kontext-hint">Describe an idea, a question or a task in your own words. Kontext gives you a clearer prompt for it and says which tools to turn on. It does not do the task itself.</p>
+  <div id="kontext-talk" aria-live="polite"></div>
+  <p id="kontext-note" class="warn" role="alert"></p>
+  <form id="kontext-form">
+    <textarea id="kontext-idea" rows="2" maxlength="4000" placeholder="I want to…" aria-label="Your idea"></textarea>
+    <button type="submit" class="go">Ask</button>
+  </form>
+  <div id="kontext-foot" hidden>
+    <small>The new conversation begins with the ticked tools; the plus beside the message box changes them. These are suggestions, not a promise that the task will work.</small>
+    <div><button type="button" id="kontext-again">Change my idea</button><button type="button" id="kontext-go" class="go">Start with this</button></div>
+  </div>
 </dialog>
 <dialog id="settings" aria-labelledby="settings-title">
   <div class="dialog-head"><h2 id="settings-title">Settings</h2><button type="button" id="settings-close" aria-label="Close">×</button></div>

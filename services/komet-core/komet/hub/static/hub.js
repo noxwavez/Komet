@@ -12,8 +12,8 @@ let prefs={theme:"dark",text:"normal",motion:"full",work:"auto",steps:"folded",t
 let steps=null,stepCount=0,lastStep=null,workShut=false;
 const MAX_FILE=50*1024*1024;
 
-async function call(method,path,body){
-  const init={method,headers:{},credentials:"same-origin",cache:"no-store"};
+async function call(method,path,body,signal){
+  const init={method,signal,headers:{},credentials:"same-origin",cache:"no-store"};
   if(body!==undefined){init.headers["content-type"]="application/json";init.body=JSON.stringify(body)}
   const response=await fetch(path,init);
   let data={};
@@ -22,7 +22,7 @@ async function call(method,path,body){
   if(!response.ok){const failure=new Error(typeof data.error==="string"?data.error:"KOMET could not do that.");failure.data=data;throw failure}
   return data;
 }
-function showSignin(){rowMenu(null);for(const box of document.querySelectorAll("dialog[open]"))box.close();app.hidden=true;signin.hidden=false;clearTimeout(timer);if(recorder)recorder.stop();$("name").focus()}
+function showSignin(){rowMenu(null);document.dispatchEvent(new Event("komet-signed-out"));for(const box of document.querySelectorAll("dialog[open]"))box.close();app.hidden=true;signin.hidden=false;clearTimeout(timer);if(recorder)recorder.stop();$("name").focus()}
 function say(message){note.textContent=message||""}
 let lastMine=null,lastAnswer=null,offered=[],offeredFor="",editing=null;  /* Try again and Edit: see forkBefore */
 function add(parent,cls,value){const node=document.createElement("div");node.className=cls;node.textContent=value;parent.appendChild(node);return node}
@@ -1907,6 +1907,8 @@ $("settings-nav").addEventListener("click",event=>{const button=event.target.clo
 const more=window.KometMore({call,ask,bytes,change:(word,value)=>changeSwitch(word,value,"",false),changing:()=>!!switchWait||!!switchWant,health:()=>healthLook(),
   ready:()=>!!switchState&&switchState.may&&switchState.on&&switchState.here,folderHere:()=>inWindow?place.folder:"",write:words=>{text.value=words;grow();text.focus()}});
 const added=window.KometTools({call,ask,current:()=>current,project:()=>project,fresh:()=>$("new").click(),write:words=>{text.value=words;grow();text.focus()}});
+window.KometKontext({call,project:()=>project,working:()=>working,settings:part=>openSettings(part),
+  begin:(where,ids,words)=>{if(where&&where===project)begin();else $("new").click();added.begin(ids);text.value=words;grow();text.focus()}});
 $("settings-nav").addEventListener("click",event=>{
   const button=event.target.closest("button"),part=button?button.dataset.part:"";
   if(part==="support")more.support();
@@ -2126,6 +2128,7 @@ let findAt=0,findRows=[],findOn=-1,findWaits=false,findGo=false,findTimer=null;
 function findActions(){
   const made=[
     {label:"New conversation",keys:"Ctrl Shift O",go:()=>$("new").click()},
+    {label:"Kontext: plan a prompt",also:"idea brainstorm tools prompt help",go:()=>$("kontext-open").click()},
     {label:"Settings",keys:"Ctrl ,",go:()=>openSettings("general")},
   ];
   /* What the menu under KOMET holds is here too, whatever it holds: its own buttons are pressed. */

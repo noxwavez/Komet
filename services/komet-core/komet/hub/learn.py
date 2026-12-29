@@ -181,10 +181,10 @@ class Model:
             models = (await client.get(self.url + "/api/ps")).json().get("models") or []
         return bool({one.get("name") for one in models if isinstance(one, dict)} & {self.name, self.name + ":latest"})
 
-    async def ask(self, messages: list[dict]) -> str:
+    async def ask(self, messages: list[dict], *, form: dict | None = None, room: int = 3000) -> str:
         # The context is the one the model was loaded with: another would load it anew. It stays loaded, as the hub left it.
-        body = {"model": self.name, "messages": messages, "format": FORM, "stream": True, "keep_alive": self.keep,
-                "options": {"temperature": 0, "num_predict": 3000}}
+        body = {"model": self.name, "messages": messages, "format": form or FORM, "stream": True, "keep_alive": self.keep,
+                "options": {"temperature": 0, "num_predict": room}}
         if self.think is not None:
             body["think"] = self.think
         out = []

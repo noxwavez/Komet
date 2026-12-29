@@ -283,5 +283,5 @@ menu.addEventListener("keydown",event=>{
   else if(event.key==="ArrowDown"||event.key==="ArrowUp"){event.preventDefault();const to=items[(at+(event.key==="ArrowDown"?1:-1)+items.length)%items.length];if(to)to.focus()}
 });
 document.addEventListener("pointerdown",event=>{if(!menu.hidden&&!menu.contains(event.target)&&!plus.contains(event.target))shut()});
-return {tools,update,picked:()=>choice,forget:()=>{choice=null;asks++;shut()}};
+return {tools,update,picked:()=>choice,begin:ids=>{choice=ids},forget:()=>{choice=null;asks++;shut()}};
 };
